@@ -28,3 +28,5 @@ data/
 .vscode/
 .idea/
 Thumbs.db
+!assets/inventory-template.xlsx
+!assets/inventory-example.xlsx

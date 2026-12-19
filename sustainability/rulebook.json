@@ -1,0 +1,342 @@
+[
+  {
+    "standard": "上市公司永續報告書作業辦法",
+    "version": "115.05.18",
+    "effective": "2026-05-18",
+    "condition": "上市",
+    "url": "https://twse-regulation.twse.com.tw/TW/law/DAT0201_print.aspx?FLCODE=FL075209",
+    "checks": [
+      {
+        "id": "TW-01",
+        "article": "§2",
+        "title": "中文版",
+        "terms": "中文版本|本報告書",
+        "method": "查閱中文版封面及正文；申報事實需另取回執"
+      },
+      {
+        "id": "TW-02",
+        "article": "§3",
+        "title": "重大衝擊",
+        "terms": "重大主題|衝擊",
+        "method": "對照重大主題、影響及其管理揭露"
+      },
+      {
+        "id": "TW-03",
+        "article": "§3",
+        "title": "GRI 對照",
+        "terms": "GRI內容索引|GRI 索引|GRI content index",
+        "method": "核對準則編號與實際頁碼"
+      },
+      {
+        "id": "TW-04",
+        "article": "§3",
+        "title": "確信標示",
+        "terms": "確信|保證",
+        "method": "核對各揭露項目的第三方確信標示"
+      }
+    ]
+  },
+  {
+    "standard": "上櫃公司永續報告書作業辦法",
+    "version": "115.05.19",
+    "effective": "2026-05-19",
+    "condition": "上櫃",
+    "url": "https://www.tpex.org.tw/storage/eb_data/11505/11500609881.html",
+    "checks": [
+      {
+        "id": "OTC-01",
+        "article": "§4、4-1／公告一",
+        "title": "專章例外資格",
+        "terms": "永續相關財務資訊|年報準則",
+        "method": "主張例外時，核對年度、規模及已適用年報專章之證據"
+      }
+    ]
+  },
+  {
+    "standard": "溫室氣體排放量盤查登錄及查驗管理辦法",
+    "version": "114.12.19",
+    "effective": "2025-12-19",
+    "condition": "納管",
+    "url": "https://oaout.moenv.gov.tw/Law/LawContent.aspx?id=GL005954",
+    "checks": [
+      {
+        "id": "ENV-01",
+        "article": "§3",
+        "title": "事業邊界",
+        "terms": "登記|營運邊界",
+        "method": "對照核准營運範圍及排放源清單"
+      },
+      {
+        "id": "ENV-02",
+        "article": "§4",
+        "title": "排放單位與精度",
+        "terms": "公噸|CO2e",
+        "method": "核對排放量使用公噸 CO₂e 且四捨五入至小數三位"
+      },
+      {
+        "id": "ENV-03",
+        "article": "§6",
+        "title": "清冊與報告登錄",
+        "terms": "登錄|收件",
+        "method": "查核指定平台收件日期、年度及兩項附件"
+      },
+      {
+        "id": "ENV-04",
+        "article": "§7Ⅰ一",
+        "title": "事業識別",
+        "terms": "負責人|事業名稱",
+        "method": "核對名稱、地址及負責人"
+      },
+      {
+        "id": "ENV-05",
+        "article": "§7Ⅰ二",
+        "title": "廠場配置",
+        "terms": "平面配置|配置圖",
+        "method": "製造業核對排放源配置圖及廠界"
+      },
+      {
+        "id": "ENV-06",
+        "article": "§7Ⅰ六",
+        "title": "減量措施",
+        "terms": "減量措施|節能措施",
+        "method": "核對措施與執行情形說明"
+      },
+      {
+        "id": "ENV-07",
+        "article": "§7Ⅰ七",
+        "title": "排放源異動",
+        "terms": "增設|拆除|停止使用",
+        "method": "對照前期源清單與增減原因"
+      },
+      {
+        "id": "ENV-08",
+        "article": "§7Ⅰ八",
+        "title": "量化依據",
+        "terms": "數據來源|計算方法",
+        "method": "核對計算方法、參數及數據來源等紀錄"
+      },
+      {
+        "id": "ENV-09",
+        "article": "§8",
+        "title": "指定查驗與保證等級",
+        "terms": "合理保證|有限保證",
+        "method": "查閱許可查驗機構、合理保證及適用範圍"
+      },
+      {
+        "id": "ENV-10",
+        "article": "§9",
+        "title": "查驗結果上傳",
+        "terms": "查驗聲明|上傳",
+        "method": "核對十月底前的指定平台回執；如展延應附核准"
+      },
+      {
+        "id": "ENV-11",
+        "article": "§14",
+        "title": "保存年限",
+        "terms": "保存期限|保存年限",
+        "method": "查核盤查、登錄及查驗資料之六年保存紀錄"
+      }
+    ]
+  },
+  {
+    "standard": "GRI 2",
+    "version": "2021",
+    "effective": "2023-01-01",
+    "condition": "GRI",
+    "url": "https://www.globalreporting.org/publications/documents/english/gri-2-general-disclosures-2021",
+    "checks": [
+      {
+        "id": "GRI-01",
+        "article": "2-1",
+        "title": "組織身分",
+        "terms": "公司名稱|總部|headquarters",
+        "method": "核對法定名稱、型態、總部與營運國家"
+      },
+      {
+        "id": "GRI-02",
+        "article": "2-2",
+        "title": "報導實體",
+        "terms": "報告邊界|報導邊界|entities",
+        "method": "對照納入名單及財報範圍差異"
+      },
+      {
+        "id": "GRI-03",
+        "article": "2-3 a",
+        "title": "報導週期",
+        "terms": "報導期間|報告期間|reporting period",
+        "method": "核對起訖日期及發布頻率"
+      },
+      {
+        "id": "GRI-04",
+        "article": "2-3 c",
+        "title": "發布日期",
+        "terms": "發布日期|出版日期|publication date",
+        "method": "辨識明確標示的報告發布日"
+      },
+      {
+        "id": "GRI-05",
+        "article": "2-3 d",
+        "title": "聯絡窗口",
+        "terms": "聯絡|聯繫|contact",
+        "method": "核對本報告之有效格式聯絡資訊"
+      },
+      {
+        "id": "GRI-06",
+        "article": "2-4",
+        "title": "重編資訊",
+        "terms": "重編|重述|restatement",
+        "method": "核對重編項目、理由及影響，或明示無重編"
+      },
+      {
+        "id": "GRI-07",
+        "article": "2-5",
+        "title": "外部確信政策",
+        "terms": "外部確信|external assurance",
+        "method": "核對尋求外部確信的政策與做法"
+      },
+      {
+        "id": "GRI-08",
+        "article": "2-6",
+        "title": "價值鏈",
+        "terms": "價值鏈|value chain",
+        "method": "核對活動、價值鏈及相關商業關係"
+      },
+      {
+        "id": "GRI-09",
+        "article": "2-17",
+        "title": "治理層知能",
+        "terms": "進修|董事培訓|training",
+        "method": "核對治理層永續知能提升措施"
+      },
+      {
+        "id": "GRI-10",
+        "article": "2-29",
+        "title": "利害關係人議合",
+        "terms": "利害關係人|stakeholder",
+        "method": "核對議合對象、目的及參與方法"
+      }
+    ]
+  },
+  {
+    "standard": "GRI 3",
+    "version": "2021",
+    "effective": "2023-01-01",
+    "condition": "GRI",
+    "url": "https://www.globalreporting.org/pdf.ashx?id=12024",
+    "checks": [
+      {
+        "id": "MAT-01",
+        "article": "3-1",
+        "title": "鑑別方法",
+        "terms": "衝擊評估|重大性鑑別|materiality",
+        "method": "核對如何鑑別影響及排序"
+      },
+      {
+        "id": "MAT-02",
+        "article": "3-2",
+        "title": "重大主題清單",
+        "terms": "重大主題|material topics",
+        "method": "檢視當期主題及較前期變化"
+      },
+      {
+        "id": "MAT-03",
+        "article": "3-3",
+        "title": "逐題管理",
+        "terms": "管理方針|management approach",
+        "method": "逐題核對衝擊、行動與成效追蹤"
+      }
+    ]
+  },
+  {
+    "standard": "IFRS S1",
+    "version": "2023",
+    "effective": "2024-01-01",
+    "condition": "ISSB",
+    "url": "https://www.ifrs.org/issued-standards/ifrs-sustainability-standards-navigator/ifrs-s1-general-requirements/",
+    "checks": [
+      {
+        "id": "S1-01",
+        "article": "§26–27",
+        "title": "永續風險監督",
+        "terms": "治理|governance",
+        "method": "核對治理角色及監督程序"
+      },
+      {
+        "id": "S1-02",
+        "article": "§28–42",
+        "title": "策略與前景",
+        "terms": "策略|strategy",
+        "method": "核對影響企業前景的風險機會及策略"
+      },
+      {
+        "id": "S1-03",
+        "article": "§43–44",
+        "title": "風險管理",
+        "terms": "風險管理|risk management",
+        "method": "檢查識別、評估、排序及監測流程"
+      },
+      {
+        "id": "S1-04",
+        "article": "§45–53",
+        "title": "績效與目標",
+        "terms": "績效|targets",
+        "method": "對照績效指標及目標進展"
+      }
+    ]
+  },
+  {
+    "standard": "IFRS S2",
+    "version": "2023",
+    "effective": "2024-01-01",
+    "condition": "ISSB",
+    "url": "https://www.ifrs.org/content/dam/ifrs/supporting-implementation/ifrs-s2/transition-plan-disclosure-s2.pdf",
+    "checks": [
+      {
+        "id": "S2-01",
+        "article": "§29(a)",
+        "title": "分範疇排放",
+        "terms": "範疇一|scope 1",
+        "method": "核對三範疇數值、單位、衡量基礎及首年豁免"
+      }
+    ]
+  },
+  {
+    "standard": "GHG Protocol Corporate Standard",
+    "version": "2004 修訂版",
+    "effective": null,
+    "condition": "GHG Protocol",
+    "url": "https://ghgprotocol.org/sites/default/files/standards/ghg-protocol-revised.pdf",
+    "checks": [
+      {
+        "id": "GHG-01",
+        "article": "第9章",
+        "title": "組織整併",
+        "terms": "組織邊界|organizational boundar",
+        "method": "核對採用控制權或持股方式及涵蓋組織"
+      },
+      {
+        "id": "GHG-02",
+        "article": "第9章",
+        "title": "基準年",
+        "terms": "基準年|base year|baseline",
+        "method": "核對基準年選擇及其排放資料"
+      }
+    ]
+  },
+  {
+    "standard": "上櫃公司永續報告書作業辦法",
+    "version": "114.05.06 第2條修訂",
+    "effective": "2025-05-06",
+    "condition": "上櫃",
+    "url": "https://dsp.tpex.org.tw/storage/eb_data/11405/114005928711-1.pdf",
+    "checks": [
+      {
+        "id": "OTC-02",
+        "article": "§2／修正條文",
+        "title": "上櫃公司中文版",
+        "terms": "本報告書|中文版",
+        "method": "核對上櫃公司中文版正本及報告歸屬，申報回執另查"
+      }
+    ]
+  }
+]

@@ -11,7 +11,10 @@
     "obligation": "上市規章強制",
     "evidence": "應編製及申報中文版。",
     "checks": [
-      "查核文件是否提供中文版；實際申報另須申報紀錄。"
+      "TW-01 §2 查閱中文版封面及正文；申報事實需另取回執",
+      "TW-02 §3 對照重大主題、影響及其管理揭露",
+      "TW-03 §3 核對準則編號與實際頁碼",
+      "TW-04 §3 核對各揭露項目的第三方確信標示"
     ],
     "checked": "2026-12-19 10:35:22 UTC",
     "status": "查核項目已核對",
@@ -30,9 +33,16 @@
     "obligation": "自願準則；受引用時另判",
     "evidence": "2-3 列出報導期間、頻率、發布日期及聯絡窗口。",
     "checks": [
-      "核對永續報導期間與頻率。",
-      "核對報告發布日期。",
-      "核對報告問題聯絡窗口。"
+      "GRI-01 2-1 核對法定名稱、型態、總部與營運國家",
+      "GRI-02 2-2 對照納入名單及財報範圍差異",
+      "GRI-03 2-3 a 核對起訖日期及發布頻率",
+      "GRI-04 2-3 c 辨識明確標示的報告發布日",
+      "GRI-05 2-3 d 核對本報告之有效格式聯絡資訊",
+      "GRI-06 2-4 核對重編項目、理由及影響，或明示無重編",
+      "GRI-07 2-5 核對尋求外部確信的政策與做法",
+      "GRI-08 2-6 核對活動、價值鏈及相關商業關係",
+      "GRI-09 2-17 核對治理層永續知能提升措施",
+      "GRI-10 2-29 核對議合對象、目的及參與方法"
     ],
     "checked": "2026-12-19 10:35:22 UTC",
     "status": "查核項目已核對",
@@ -65,9 +75,14 @@
     "audience": "採用 ISSB 準則的報導個體",
     "obligation": "視管轄地採用而定",
     "evidence": "官方摘要涵蓋影響企業前景的永續風險與機會。",
-    "checks": [],
+    "checks": [
+      "S1-01 §26–27 核對治理角色及監督程序",
+      "S1-02 §28–42 核對影響企業前景的風險機會及策略",
+      "S1-03 §43–44 檢查識別、評估、排序及監測流程",
+      "S1-04 §45–53 對照績效指標及目標進展"
+    ],
     "checked": "2026-12-19 10:35:22 UTC",
-    "status": "僅核對來源簡介",
+    "status": "查核項目已核對",
     "observed_hash": "f038c89d64abdb1a07fb1fdf285b263b7f0c1ce0bdf137046254687445a3be8a",
     "observed_at": "2026-12-19T18:51:55.173799+08:00"
   },
@@ -117,7 +132,17 @@
     "obligation": "法規強制",
     "evidence": "排放量採公噸二氧化碳當量表示，取至小數第三位。修正條文自發布日施行。",
     "checks": [
-      "核對適用事業報列排放量之單位及小數位數。"
+      "ENV-01 §3 對照核准營運範圍及排放源清單",
+      "ENV-02 §4 核對排放量使用公噸 CO₂e 且四捨五入至小數三位",
+      "ENV-03 §6 查核指定平台收件日期、年度及兩項附件",
+      "ENV-04 §7Ⅰ一 核對名稱、地址及負責人",
+      "ENV-05 §7Ⅰ二 製造業核對排放源配置圖及廠界",
+      "ENV-06 §7Ⅰ六 核對措施與執行情形說明",
+      "ENV-07 §7Ⅰ七 對照前期源清單與增減原因",
+      "ENV-08 §7Ⅰ八 核對計算方法、參數及數據來源等紀錄",
+      "ENV-09 §8 查閱許可查驗機構、合理保證及適用範圍",
+      "ENV-10 §9 核對十月底前的指定平台回執；如展延應附核准",
+      "ENV-11 §14 查核盤查、登錄及查驗資料之六年保存紀錄"
     ],
     "checked": "2026-12-19 10:35:22 UTC",
     "status": "查核項目已核對",
@@ -208,5 +233,101 @@
     "status": "僅核對來源簡介",
     "observed_hash": "72763585745fb8be95bac9ed7ead3964f8c1af66040d10669e4d2208fa2e0a74",
     "observed_at": "2026-12-19T10:54:50.315933+00:00"
+  },
+  {
+    "publisher": "櫃買中心",
+    "title": "上櫃公司永續報告書作業辦法",
+    "url": "https://www.tpex.org.tw/storage/eb_data/11505/11500609881.html",
+    "section": "§4、4-1／公告一",
+    "version": "115.05.19",
+    "published": null,
+    "effective": "2026-05-19",
+    "audience": "上櫃",
+    "obligation": "依規則及個案條件",
+    "evidence": "查核定位及證據要求見下列項目。",
+    "checks": [
+      "OTC-01 §4、4-1／公告一 主張例外時，核對年度、規模及已適用年報專章之證據"
+    ],
+    "checked": "2026-12-19T11:56:33.425252+00:00",
+    "status": "查核項目已核對",
+    "observed_hash": "a9145f1740b4b03e75e45d969bc068cb6fcd01a1fa3fc75a50c6cecc73441b1d",
+    "observed_at": "2026-12-19T11:56:33.425252+00:00"
+  },
+  {
+    "publisher": "GRI",
+    "title": "GRI 3",
+    "url": "https://www.globalreporting.org/pdf.ashx?id=12024",
+    "section": "3-1",
+    "version": "2021",
+    "published": null,
+    "effective": "2023-01-01",
+    "audience": "GRI",
+    "obligation": "依規則及個案條件",
+    "evidence": "查核定位及證據要求見下列項目。",
+    "checks": [
+      "MAT-01 3-1 核對如何鑑別影響及排序",
+      "MAT-02 3-2 檢視當期主題及較前期變化",
+      "MAT-03 3-3 逐題核對衝擊、行動與成效追蹤"
+    ],
+    "checked": "2026-12-19T11:56:34.205773+00:00",
+    "status": "查核項目已核對"
+  },
+  {
+    "publisher": "ISSB",
+    "title": "IFRS S2",
+    "url": "https://www.ifrs.org/content/dam/ifrs/supporting-implementation/ifrs-s2/transition-plan-disclosure-s2.pdf",
+    "section": "§29(a)",
+    "version": "2023",
+    "published": null,
+    "effective": "2024-01-01",
+    "audience": "ISSB",
+    "obligation": "依規則及個案條件",
+    "evidence": "查核定位及證據要求見下列項目。",
+    "checks": [
+      "S2-01 §29(a) 核對三範疇數值、單位、衡量基礎及首年豁免"
+    ],
+    "checked": "2026-12-19T11:56:41.277235+00:00",
+    "status": "查核項目已核對",
+    "observed_hash": "c90027041817e2e9bbaa7510843c29649e5e454cfce891718512e03bc2a39e8c",
+    "observed_at": "2026-12-19T11:56:41.277235+00:00"
+  },
+  {
+    "publisher": "GHG Protocol",
+    "title": "GHG Protocol Corporate Standard",
+    "url": "https://ghgprotocol.org/sites/default/files/standards/ghg-protocol-revised.pdf",
+    "section": "第9章",
+    "version": "2004 修訂版",
+    "published": null,
+    "effective": null,
+    "audience": "GHG Protocol",
+    "obligation": "依規則及個案條件",
+    "evidence": "查核定位及證據要求見下列項目。",
+    "checks": [
+      "GHG-01 第9章 核對採用控制權或持股方式及涵蓋組織",
+      "GHG-02 第9章 核對基準年選擇及其排放資料"
+    ],
+    "checked": "2026-12-19T11:56:44.185780+00:00",
+    "status": "查核項目已核對",
+    "observed_hash": "cfcda4dd20a0b0936b30e5e5c7c635c26efdfa770d29c1004f549bf082c0fe3c",
+    "observed_at": "2026-12-19T11:56:44.185780+00:00"
+  },
+  {
+    "publisher": "櫃買中心",
+    "title": "上櫃公司永續報告書作業辦法",
+    "url": "https://dsp.tpex.org.tw/storage/eb_data/11405/114005928711-1.pdf",
+    "section": "§2／修正條文",
+    "version": "114.05.06 第2條修訂",
+    "published": null,
+    "effective": "2025-05-06",
+    "audience": "上櫃",
+    "obligation": "依規則及個案條件",
+    "evidence": "查核定位及證據要求見下列項目。",
+    "checks": [
+      "OTC-02 §2／修正條文 核對上櫃公司中文版正本及報告歸屬，申報回執另查"
+    ],
+    "checked": "2026-12-19T11:56:45.627624+00:00",
+    "status": "查核項目已核對",
+    "observed_hash": "cf61d07498cd13e36c840d6e4e9841fc2c25364cf5493a93a481f35c1995228c",
+    "observed_at": "2026-12-19T11:56:45.627624+00:00"
   }
 ]

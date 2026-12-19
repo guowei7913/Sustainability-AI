@@ -1,1 +1,169 @@
-"""永續分析預留模組。日後依適用條文逐項連結原始證據。"""
+"""版本化規則與可重現的證據初審；採用準則及個案條件須由使用者確認。"""
+from dataclasses import dataclass
+from datetime import date
+import json
+from pathlib import Path
+import re
+
+from .search import search
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    standard: str
+    version: str
+    effective: str | None
+    condition: str
+    url: str
+    article: str
+    title: str
+    terms: str
+    method: str
+
+
+def rules():
+    groups = json.loads(Path(__file__).with_name("rulebook.json").read_text("utf-8"))
+    return [Rule(**{k:v for k,v in group.items() if k != "checks"}, **item)
+            for group in groups for item in group["checks"]]
+
+
+def suggestions(db):
+    patterns = {"報告年度": r"(20\d{2})\s*(?:年(?:度)?永續報告|Environmental Sustainability Report)",
+                "盤查年度": r"盤查年度[：:\s]*(20\d{2})", "所在地": r"(?:總部|所在地)[：:\s]*(台灣|臺灣)",
+                "產業": r"產業別[：:\s]*(製造業|非製造業)", "上市櫃": r"(上市|上櫃)公司",
+                "規模": r"實收資本額[：:\s]*([^\r\n。]{2,32})",
+                "納管": r"公告納管[：:]\s*(是|否)", "指定查驗": r"指定查驗[：:]\s*(是|否)",
+                "組織邊界": r"組織邊界[：:]([^\r\n。]{2,60})"}
+    found = {}
+    for loc, text in db.execute("SELECT location,body FROM passages LIMIT 50"):
+        for field, pattern in patterns.items():
+            m = re.search(pattern, text, re.I)
+            if field not in found and m:
+                found[field] = (m[1], loc)
+    return found
+
+
+def applicability(rule, p):
+    cond = rule.condition
+    domestic = cond in ("上市", "上櫃", "納管")
+    if domestic:
+        for field, value in [("所在地", "台灣"), ("納管", "是") if cond == "納管" else ("上市櫃", cond)]:
+            if not p.get(field):
+                return None, f"待確認{field}"
+            if p[field] != value:
+                if field == "所在地":
+                    return None, "境外個案須另核在台掛牌及營運據點"
+                return False, f"{field}條件不符"
+    elif p.get(cond) == "未採用":
+        return False, "已確認未採用此準則"
+    elif not p.get(cond):
+        return None, "採用依據待確認"
+    if rule.id in ("ENV-09", "ENV-10", "ENV-05"):
+        field, target = ("產業", "製造業") if rule.id == "ENV-05" else ("指定查驗", "是")
+        if not p.get(field):
+            return None, f"{field}待確認"
+        if p[field] != target:
+            return False, f"未符合{field}條件"
+    if rule.id == "OTC-01":
+        if not p.get("規模") or not p.get("主張例外"):
+            return None, "資本額與年報專章例外待確認"
+        if p["主張例外"] == "否":
+            return False, "未主張專章例外"
+    year_field = "盤查年度" if cond in ("納管", "GHG Protocol") else "報告年度"
+    if not p.get(year_field):
+        return None, f"{year_field}待確認"
+    if cond in ("納管", "GHG Protocol") and not p.get("組織邊界"):
+        return None, "組織邊界待確認"
+    basis = p.get("期間起日") if cond == "ISSB" else p.get("盤查申報日" if cond == "納管" else "版本比對日")
+    if rule.effective and not basis:
+        return None, "需確認準則期間起日或發布／申報時點"
+    if rule.effective and date.fromisoformat(basis) < date.fromisoformat(rule.effective):
+        return False, "該版本當時尚未生效；舊版或提前適用須另查"
+    if rule.standard == "IFRS S2" and basis and basis >= "2027-01-01":
+        return None, "2027 年起之修訂適用性待核，不以原版定案"
+    if cond == "GHG Protocol" and int(p[year_field]) < 2004:
+        return False, "早於修訂版發布年度"
+    return True, "條件依使用者確認；效力為" + ("台灣規章要求" if domestic else p[cond])
+
+
+def source_impact(record, observed, status):
+    ids = [r.id for r in rules() if r.url == record["url"]]
+    baseline = record.get("observed_hash")
+    uncertain = "失敗" in status or not baseline or observed.get("hash") != baseline
+    return ids, uncertain
+
+
+def analyze(db, profile, pending=()):
+    results = []
+    catalog = rules()
+    links = {r.id: r.url for r in catalog}
+    peers = {"上市":"GRI-01","上櫃":"S1-01","納管":"GHG-01","GHG Protocol":"ENV-01",
+             "GRI":"S1-02","ISSB":"TW-02"}
+    for r in catalog:
+        applies, applicability_note = applicability(r, profile)
+        reason = applicability_note
+        status = "不適用" if applies is False else "證據不足"
+        citations = []
+        if applies is True:
+            for term in r.terms.split("|"):
+                for loc, body in search(db, term)[:3]:
+                    pos = body.lower().find(term.lower())
+                    quote = body[max(0, pos-70):pos+180]
+                    if (loc, quote) not in citations:
+                        citations.append((loc, quote))
+            if citations:
+                status, reason = "證據不足", "已有候選引文，請依查核方法回查完整上下文"
+                if r.article == "2-3 a":
+                    for _, quote in citations:
+                        period = re.search(r"本報告書期間為\s*(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日至\s*(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", quote)
+                        if period and "每年定期編製" in quote:
+                            try:
+                                dates = list(map(int, period.groups()))
+                                if date(*dates[:3]) <= date(*dates[3:]) and str(dates[0]) == str(profile.get("報告年度")):
+                                    status, reason = "符合", "引文內可核對完整年度起訖及每年編製頻率"
+                            except ValueError:
+                                pass
+                if r.article == "2-3 c":
+                    for _, quote in citations:
+                        match = re.search(r"(?:本報告書發布日期|本報告出版日期)[：:]\s*(20\d{2})[-年/](\d{1,2})[-月/](\d{1,2})(?:日|\b)", quote)
+                        if match:
+                            try:
+                                published = date(*map(int, match.groups()))
+                            except ValueError:
+                                continue
+                            if published.isoformat() == profile.get("版本比對日"):
+                                status, reason = "符合", "明示的報告發布日與已確認日期一致"
+                if r.id == "ENV-02":
+                    for _, quote in citations:
+                        amount = re.search(r"年度排放總量[：:]\s*(\d+(?:\.\d+)?)\s*公噸\s*(?:CO2e|CO₂e|二氧化碳當量)", quote, re.I)
+                        if amount and "." in amount[1] and len(amount[1].split(".")[1]) != 3:
+                            status, reason = "可改善", "已標出公噸當量；年度總量的顯示精度須核對小數三位原表"
+                if r.article == "2-3 d":
+                    for _, quote in citations:
+                        if re.search(r"聯絡信箱\s*[：:]\s*\S+@\S*[,，]\S+", quote):
+                            status, reason = "可改善", "原文信箱含不尋常標點，建議回查原頁並核對地址"
+                        if re.search(r"(?:聯絡信箱|報告書信箱|report contact)\s*[：:]\s*[\w.+-]+@[\w.-]+\.[a-z]{2,}(?=\s|$)", quote, re.I):
+                            status, reason = "符合", "已找到明示的報告聯絡信箱；未驗證信箱投遞能力"
+                if r.id == "ENV-09" and any(re.search(r"本(?:次|年度)查驗(?:結果)?為有限保證", q) for _, q in citations):
+                    status, reason = "疑似不符合", "文件明示有限保證，須回查當期查驗聲明及範圍"
+            else:
+                reason = "索引未找到可引用片段，仍須查閱圖表、附件或其他用語"
+        if applies is not False and r.url in pending:
+            status, reason = "證據不足", "來源狀態待確認，暫停作成結論"
+        results.append({"ID": r.id, "規範": r.standard, "版本": r.version, "生效": r.effective,
+                        "條文": r.article, "查核項目": r.title, "適用條件": r.condition, "適用性說明": applicability_note,
+                        "可選取引文": applies is True and r.url not in pending, "狀態": status, "原因": reason, "引文": citations, "官方來源": r.url,
+                        "改善與證據要求": r.method, "證據程度": "欄位可核" if status == "符合" else "需複核",
+                        "比較": DIFFERENCES[r.condition], "比較來源": links[peers[r.condition]], "限制": "僅評估此項揭露；圖表、附件及例外需人工核對"})
+    return results
+
+
+DIFFERENCES = {
+    "上市": "上市規章要求中文版與索引；GRI 採用本身不證明已向交易所申報。",
+    "上櫃": "上櫃專章例外依台灣年報規定；採用國際準則不能直接取得例外。",
+    "納管": "以公告納管事業及指定查驗資格為準；GHG Protocol 組織整併邊界需個別對照。",
+    "GRI": "GRI 著重組織對經濟、環境及人的影響；ISSB 聚焦影響企業前景的風險機會。",
+    "ISSB": "ISSB 供資本提供者評估企業前景；台灣個案義務另依在地採用時程。",
+    "GHG Protocol": "按組織整併方式與範疇報導；台灣納管事業另依核准邊界及查驗要求辦理。",
+}

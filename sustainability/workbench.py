@@ -1,0 +1,86 @@
+from pathlib import Path
+
+import streamlit as st
+
+from .compliance import analyze, rules, suggestions
+from .provider import MockProvider, assist
+from .inventory import audit, disclosed_subtotals
+
+
+def comparison():
+    table = [
+        ("適用對象", "上市、上櫃或另經公告之排放源", "GRI 適用各類組織；ISSB 以報導個體為單位", "TW-01", "GRI-01"),
+        ("強制性", "上市櫃規章及公告納管義務各有條件", "自願採用、企業承諾及法域採用須分辨", "ENV-01", "S1-01"),
+        ("揭露目的", "盤查登錄提供主管機關排放資料", "ISSB 提供資本提供者決策資訊", "ENV-03", "S1-02"),
+        ("重大性", "上市報告揭露經濟、環境及人群之重大影響", "GRI 關注影響；ISSB 關注企業前景", "TW-02", "MAT-01"),
+        ("報導邊界", "依核准之設立、登記或營運邊界", "GHG Protocol 須說明組織整併方式", "ENV-01", "GHG-01"),
+        ("排放分類", "納管須區分直接及外購電力或蒸汽間接排放", "GHG 採三範疇，ISO 按直接及間接類別區分，無法僅依編號互換", "ENV-01", "S2-01"),
+        ("揭露項目", "上市報告須提供 GRI 對照索引", "GRI 3 說明重大主題及管理情形", "TW-03", "MAT-03"),
+        ("查驗", "公告指定者需許可機構及合理保證", "GRI 2-5 要求揭露外部確信政策及做法", "ENV-09", "GRI-07"),
+        ("生效時間", "盤查辦法本版 2025-12-19 生效", "GRI 2021 版適用於 2023 起發布的報告；ISSB 原版按 2024 起年度期間", "ENV-02", "S1-01"),
+    ]
+    urls = {r.id:r.url for r in rules()}
+    return [{"面向":a,"台灣":b,"國際":c,"台灣來源":urls[d],"國際來源":urls[e]} for a,b,c,d,e in table]
+
+
+def inventory_page():
+    for file, label in [("template","下載空白範本"), ("example","下載測試清冊")]:
+        path = Path(__file__).resolve().parents[1] / "assets" / f"inventory-{file}.xlsx"
+        st.download_button(label, path.read_bytes(), file_name=path.name)
+    st.caption("在文件上傳頁匯入清冊，再回此頁驗算。Scope 2 公用售電業與市場法不可合併。冷媒須使用已逸散質量及經確認的 GWP。")
+    doc = st.session_state.get("document")
+    if doc and doc[1] in ("碳盤查清冊", "混合型文件", "組織型溫室氣體盤查報告", "永續報告書"):
+        rows, totals = audit(doc[-1])
+        if rows:
+            st.dataframe(rows)
+            st.write("可驗算列小計（tCO₂e）", totals)
+        else:
+            st.write("缺少範本格式的原始活動資料，未執行排放量重算。")
+            summaries = disclosed_subtotals(doc[-1])
+            if summaries:
+                st.write("揭露值小計核對")
+                st.dataframe(summaries)
+    st.caption("ISO 14064-1:2018 以組織排放及移除為範圍；類別 2 涵蓋輸入能源，運輸等間接排放需逐源對照 Scope 3。")
+    st.link_button("ISO 公開摘要", "https://www.iso.org/standard/66453.html")
+
+
+def analysis_page():
+    if st.checkbox("顯示台灣與國際規範差異"):
+        st.dataframe(comparison())
+    doc = st.session_state.get("document")
+    if not doc or doc[1] in ("不相關文件", "資訊不足或無法判定"):
+        st.info("請先匯入可辨識的永續或盤查文件。")
+        return
+    db = doc[-1]
+    hint = suggestions(db)
+    st.write("文件線索（待確認）", hint)
+    with st.form("profile_" + st.session_state.get("doc_key", "")):
+        p = {}
+        for field, options in {"所在地":["台灣","其他"],"上市櫃":["上市","上櫃","其他"],
+                "產業":["製造業","非製造業"],"納管":["是","否"],"指定查驗":["是","否"],
+                "主張例外":["是","否"], **{k:["自願採用","企業承諾","法域要求（使用者確認）","未採用"]
+                                       for k in ("GRI","ISSB","GHG Protocol")}}.items():
+            choices = ["", *options]
+            candidate = hint.get(field, ("",))[0].replace("臺灣","台灣")
+            p[field] = st.selectbox(field, choices, index=choices.index(candidate) if candidate in choices else 0,
+                                    format_func=lambda x:x or "待確認")
+        for field in ("報告年度","盤查年度","規模","組織邊界"):
+            p[field] = st.text_input(field, value=hint.get(field, ("",))[0])
+        for field, label in [("期間起日","ISSB 年度報導期間起日"),("版本比對日","報告發布／永續報告申報版本比對日"),("盤查申報日","盤查申報版本比對日")]:
+            day = st.date_input(label, value=None)
+            p[field] = day.isoformat() if day else None
+        submitted = st.form_submit_button("確認條件並查核")
+    if submitted:
+        if any(p[k] and not (len(p[k])==4 and p[k].isascii() and p[k].isdigit()) for k in ("報告年度","盤查年度")):
+            st.error("年度請填四位西元年。")
+            st.session_state.pop("profile", None)
+        else:
+            st.session_state.profile = p
+    if "profile" in st.session_state:
+        results = analyze(db, st.session_state.profile, st.session_state.get("pending", set()))
+        st.dataframe([{k:v for k,v in r.items() if k in ("ID","規範","查核項目","狀態","原因")} for r in results])
+        row = st.selectbox("查看原文及查核方法", results, format_func=lambda r:r["ID"]+" "+r["查核項目"])
+        st.json(row)
+        st.caption("使用離線規則。Mock 只示範候選引文選取，不連線至 Gemini。")
+        if st.button("示範引文驗證"):
+            st.write(assist(MockProvider(), row, st.session_state.setdefault("ai", {})))

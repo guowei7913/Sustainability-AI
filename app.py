@@ -1,4 +1,7 @@
 import streamlit as st
+from uuid import uuid4
+from sustainability.workbench import analysis_page, inventory_page
+from sustainability.compliance import source_impact
 from sustainability.catalog import sources, check
 from sustainability.worker import run
 from sustainability.screening import screen
@@ -9,13 +12,13 @@ from sustainability.classification import classify
 st.set_page_config(page_title="Sustainability AI｜分析工作台", layout="centered")
 sections = {
     "文件上傳": "可匯入 PDF、DOCX、XLSX 或公開網頁；OCR 尚未開放。",
-    "永續分析": "逐項揭露比對與台灣、國際規範差異比較尚未開放。",
-    "碳盤查": "排放量重算與數據一致性檢查尚未開放。",
+    "永續分析": "核心項目可逐項初審；完整報告匯出尚未開放。",
+    "碳盤查": "支援兩種已核實的換算路徑；其他係數自動套用尚未開放。",
     "法規更新": "可檢查官方來源變更；自動核准新規則尚未開放。",
     "分析結果": "報告產生與下載尚未開放。",
 }
 st.sidebar.title("Sustainability AI")
-st.sidebar.caption("產業永續發展課程 · V0.2")
+st.sidebar.caption("產業永續發展課程 · V0.3")
 page = st.sidebar.radio("工作台", list(sections))
 st.title(page)
 st.info(sections[page])
@@ -35,7 +38,9 @@ if page == "文件上傳":
     upload = st.file_uploader("選擇文件（最多 24 MiB）", type=["pdf", "xlsx", "docx"], max_upload_size=24)
     url = st.text_input("或輸入公開網址")
     if st.button("解析並建立索引"):
-        st.session_state.pop("document", None)
+        for key in ("document", "ai", "profile"):
+            st.session_state.pop(key, None)
+        st.session_state.doc_key = uuid4().hex
         try:
             if bool(upload) == bool(url):
                 raise ValueError("請選擇一個檔案或一個網址")
@@ -59,6 +64,10 @@ if page == "文件上傳":
             for loc, body in hits:
                 st.text(loc)
                 st.text(body)
+elif page == "永續分析":
+    analysis_page()
+elif page == "碳盤查":
+    inventory_page()
 elif page == "法規更新":
     records = sources()
     if "reg_index" not in st.session_state:
@@ -72,3 +81,10 @@ elif page == "法規更新":
         item, status = check(record, st.session_state.setdefault("observations", {}))
         st.write(status)
         st.json(item)
+        affected, uncertain = source_impact(record, item, status)
+        pending = st.session_state.setdefault("pending", set())
+        if uncertain:
+            pending.add(record["url"])
+            st.warning("來源無法確認或內容異動；條文是否修正仍待核實。受影響：" + "、".join(affected))
+        else:
+            pending.discard(record["url"])
