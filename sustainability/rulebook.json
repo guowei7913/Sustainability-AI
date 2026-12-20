@@ -70,8 +70,8 @@
         "id": "ENV-02",
         "article": "§4",
         "title": "排放單位與精度",
-        "terms": "公噸|CO2e",
-        "method": "核對排放量使用公噸 CO₂e 且四捨五入至小數三位"
+        "terms": "公噸|CO2e|排放係數法",
+        "method": "核對公噸 CO₂e 與小數三位；如採排放係數法，追溯單一排放單元、公告或自廠係數及燃料低位熱值。"
       },
       {
         "id": "ENV-03",
@@ -293,10 +293,10 @@
     "checks": [
       {
         "id": "S2-01",
-        "article": "§29(a)",
+        "article": "§29(a)(i)、(v)",
         "title": "分範疇排放",
-        "terms": "範疇一|scope 1",
-        "method": "核對三範疇數值、單位、衡量基礎及首年豁免"
+        "terms": "範疇一|scope 1|location-based|地點法",
+        "method": "分別核對三範疇、單位及適用豁免；範疇二核對地點法及理解其數值所需的契約工具資訊。"
       }
     ]
   },
@@ -316,10 +316,10 @@
       },
       {
         "id": "GHG-02",
-        "article": "第9章",
+        "article": "第5、9章",
         "title": "基準年",
-        "terms": "基準年|base year|baseline",
-        "method": "核對基準年選擇及其排放資料"
+        "terms": "基準年|base year|baseline|recalculation|重新計算",
+        "method": "核對基準年、其排放資料與重算政策，追查重大組織結構變化對跨年比較的影響。"
       }
     ]
   },

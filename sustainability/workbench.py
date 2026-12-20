@@ -27,7 +27,7 @@ def inventory_page():
     for file, label in [("template","下載空白範本"), ("example","下載測試清冊")]:
         path = Path(__file__).resolve().parents[1] / "assets" / f"inventory-{file}.xlsx"
         st.download_button(label, path.read_bytes(), file_name=path.name)
-    st.caption("在文件上傳頁匯入清冊，再回此頁驗算。Scope 2 公用售電業與市場法不可合併。冷媒須使用已逸散質量及經確認的 GWP。")
+    st.caption("在首頁匯入清冊，再回此頁驗算。Scope 2 公用售電業與市場法不可合併。冷媒須使用已逸散質量及經確認的 GWP。")
     doc = st.session_state.get("document")
     if doc and doc[1] in ("碳盤查清冊", "混合型文件", "組織型溫室氣體盤查報告", "永續報告書"):
         rows, totals = audit(doc[-1])
@@ -45,8 +45,6 @@ def inventory_page():
 
 
 def analysis_page():
-    if st.checkbox("顯示台灣與國際規範差異"):
-        st.dataframe(comparison())
     doc = st.session_state.get("document")
     if not doc or doc[1] in ("不相關文件", "資訊不足或無法判定"):
         st.info("請先匯入可辨識的永續或盤查文件。")

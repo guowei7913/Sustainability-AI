@@ -6,3 +6,4 @@ openpyxl==3.1.5
 defusedxml==0.7.1
 beautifulsoup4==4.15.0
 urllib3==2.8.1
+reportlab==5.1.3

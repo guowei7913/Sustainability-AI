@@ -4,3 +4,12 @@ gatherUsageStats = false
 [server]
 headless = true
 maxUploadSize = 24
+
+[client]
+showErrorDetails = "none"
+
+[theme]
+primaryColor = "#17634D"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F0F5F2"
+textColor = "#19362F"

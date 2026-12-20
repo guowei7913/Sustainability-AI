@@ -94,7 +94,21 @@ def source_impact(record, observed, status):
     return ids, uncertain
 
 
+from threading import BoundedSemaphore
+
+_analysis_slots = BoundedSemaphore(2)
+
+
 def analyze(db, profile, pending=()):
+    if not _analysis_slots.acquire(blocking=False):
+        raise ValueError("分析工作已滿，請稍後重試")
+    try:
+        return _analyze(db, profile, pending)
+    finally:
+        _analysis_slots.release()
+
+
+def _analyze(db, profile, pending=()):
     results = []
     catalog = rules()
     links = {r.id: r.url for r in catalog}
@@ -114,6 +128,11 @@ def analyze(db, profile, pending=()):
                         citations.append((loc, quote))
             if citations:
                 status, reason = "證據不足", "已有候選引文，請依查核方法回查完整上下文"
+                excerpts = " ".join(q.lower() for _,q in citations)
+                if r.id == "S2-01" and not any(t in excerpts for t in ("location-based","地點法","區域基礎")):
+                    reason = "候選引文未能確認範疇二地點法數值及契約工具說明，請回查完整排放表。"
+                if r.id == "GHG-02" and not any(t in excerpts for t in ("recalculat","重算","重新計算")):
+                    reason = "已檢出基準年線索，候選引文仍不足以確認基準年排放資料與重算政策。"
                 if r.article == "2-3 a":
                     for _, quote in citations:
                         period = re.search(r"本報告書期間為\s*(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日至\s*(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", quote)
@@ -137,7 +156,7 @@ def analyze(db, profile, pending=()):
                 if r.id == "ENV-02":
                     for _, quote in citations:
                         amount = re.search(r"年度排放總量[：:]\s*(\d+(?:\.\d+)?)\s*公噸\s*(?:CO2e|CO₂e|二氧化碳當量)", quote, re.I)
-                        if amount and "." in amount[1] and len(amount[1].split(".")[1]) != 3:
+                        if amount and len(amount[1].partition(".")[2]) != 3:
                             status, reason = "可改善", "已標出公噸當量；年度總量的顯示精度須核對小數三位原表"
                 if r.article == "2-3 d":
                     for _, quote in citations:

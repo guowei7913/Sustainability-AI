@@ -1,6 +1,6 @@
 import streamlit as st
-from uuid import uuid4
-from sustainability.workbench import analysis_page, inventory_page
+from sustainability.interface import demo, reset, replace_document, results_page, extended_template
+from sustainability.workbench import analysis_page, inventory_page, comparison
 from sustainability.compliance import source_impact
 from sustainability.catalog import sources, check
 from sustainability.worker import run
@@ -9,21 +9,32 @@ from sustainability.search import build, search
 
 from sustainability.classification import classify
 
-st.set_page_config(page_title="Sustainability AI｜分析工作台", layout="centered")
+st.set_page_config(page_title="Sustainability AI｜企業永續與碳管理分析平台", layout="wide")
 sections = {
-    "文件上傳": "可匯入 PDF、DOCX、XLSX 或公開網頁；OCR 尚未開放。",
-    "永續分析": "核心項目可逐項初審；完整報告匯出尚未開放。",
-    "碳盤查": "支援兩種已核實的換算路徑；其他係數自動套用尚未開放。",
-    "法規更新": "可檢查官方來源變更；自動核准新規則尚未開放。",
-    "分析結果": "報告產生與下載尚未開放。",
+    "首頁":"匯入文件、檢索原文，或選用課堂示範。",
+    "永續分析":"確認企業條件後，逐項檢視規範及文件證據。",
+    "碳盤查":"依活動量、地區及年度驗算排放，分開呈現未驗證係數。",
+    "規範比較":"依同一主題對照台灣與國際規範。",
+    "法規更新":"檢索官方來源與已驗證基準，按需檢查來源異動。",
+    "分析結果":"檢視查核分布、排放明細及可下載報告。",
+    "操作說明":"了解資料處理方式、支援格式與系統限制。",
 }
 st.sidebar.title("Sustainability AI")
-st.sidebar.caption("產業永續發展課程 · V0.3")
+st.sidebar.caption("企業永續與碳管理分析平台")
 page = st.sidebar.radio("工作台", list(sections))
 st.title(page)
-st.info(sections[page])
-
-if page == "文件上傳":
+st.caption(sections[page])
+if page == "首頁":
+    st.header("企業永續與碳管理分析平台")
+    left,right = st.columns(2)
+    with left.container(border=True):
+        st.subheader("永續報告書查核")
+        st.write("上傳報告後確認企業條件，依適用條文查看證據與建議。")
+    with right.container(border=True):
+        st.subheader("溫室氣體盤查")
+        st.write("匯入清冊，核對活動量、係數、範疇與原報排放量。")
+    with st.expander("從示範案例開始"):
+        demo()
     st.subheader("文字片段初篩")
     st.write("貼上繁體中文摘錄，依關鍵詞組合辨識文件類別。結果僅供初篩。")
     excerpt = st.text_area("文件摘錄", max_chars=10000, height=160)
@@ -38,17 +49,16 @@ if page == "文件上傳":
     upload = st.file_uploader("選擇文件（最多 24 MiB）", type=["pdf", "xlsx", "docx"], max_upload_size=24)
     url = st.text_input("或輸入公開網址")
     if st.button("解析並建立索引"):
-        for key in ("document", "ai", "profile"):
-            st.session_state.pop(key, None)
-        st.session_state.doc_key = uuid4().hex
         try:
             if bool(upload) == bool(url):
                 raise ValueError("請選擇一個檔案或一個網址")
-            doc = run("file", upload.name, upload.getvalue()) if upload else run("url", url)
-            label, evidence = screen(doc["rows"])
-            st.session_state.document = (doc["source"], label, evidence, doc["warnings"], build(doc["rows"]))
-        except (ValueError, OSError) as exc:
-            st.error(str(exc))
+            with st.spinner("正在擷取原文、分類並建立索引"):
+                doc = run("file", upload.name, upload.getvalue()) if upload else run("url", url)
+                replace_document(doc)
+        except (ValueError, OSError):
+            st.error("匯入失敗。請檢查格式、大小及網址；掃描本請先 OCR。")
+            if "document" in st.session_state:
+                st.caption("下方仍顯示上次成功匯入的文件。")
     if "document" in st.session_state:
         source, label, evidence, warnings, db = st.session_state.document
         st.text(source)
@@ -65,9 +75,32 @@ if page == "文件上傳":
                 st.text(loc)
                 st.text(body)
 elif page == "永續分析":
-    analysis_page()
+    try:
+        analysis_page()
+    except ValueError:
+        st.warning("分析暫時無法完成，請核對條件或稍後重試。")
 elif page == "碳盤查":
     inventory_page()
+    with st.expander("燃料與自訂係數填寫說明"):
+        st.write("美國 2024 固定燃燒使用 EPA 表 1，可分別核對三種氣體。自訂係數需另填來源與適用條件。")
+        st.download_button("下載進階清冊範本",extended_template(),"Sustainability-AI-template.xlsx")
+elif page == "規範比較":
+    st.dataframe(comparison(),hide_index=True)
+    st.info("教學案例：公告指定查驗者須核對查驗機構及保證等級；GRI 2-5 則查核組織對外部確信的政策與做法。")
+elif page == "分析結果":
+    try:
+        results_page()
+    except Exception:
+        st.warning("分析或匯出未完成，請核對清冊格式與資料量，或稍後重試。")
+elif page == "操作說明":
+    st.subheader("使用流程")
+    st.write("首頁匯入或載入案例 → 確認分析條件或驗算清冊 → 開啟分析結果下載報告。")
+    st.subheader("資料與隱私")
+    st.write("上傳內容在本次工作階段處理。重新開始會清除本次索引、企業條件及分析狀態。公開網址及官方來源檢查會對指定站點提出請求。")
+    st.write("目前使用 Python 規則及本機 Mock，不傳送文件給外部 AI。未來啟用外部模型須另取得明確同意。")
+    st.subheader("來源與限制")
+    st.write("法規更新頁提供官方連結與版本。單檔最多 24 MiB、PDF 最多 500 頁，解析限時 30 秒。未支援 OCR 或完整 ISO 逐條查核。")
+    st.link_button("EPA 2024 排放係數及 GWP","https://www.epa.gov/system/files/documents/2024-02/ghg-emission-factors-hub-2024.pdf")
 elif page == "法規更新":
     records = sources()
     if "reg_index" not in st.session_state:
@@ -88,3 +121,5 @@ elif page == "法規更新":
             st.warning("來源無法確認或內容異動；條文是否修正仍待核實。受影響：" + "、".join(affected))
         else:
             pending.discard(record["url"])
+
+st.sidebar.button("清除資料並重新開始",on_click=reset)

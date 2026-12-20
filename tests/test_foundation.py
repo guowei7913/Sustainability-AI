@@ -46,10 +46,10 @@ def test_fts():
 def test_workbench():
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
     app.text_area[0].set_value("活動數據搭配排放係數")
-    app.button[0].click().run()
+    next(b for b in app.button if b.label=="辨識片段").click().run()
     assert any("碳盤查文件候選" in item.value for item in app.markdown)
     for section in app.radio[0].options:
         app.radio[0].set_value(section).run()
         assert not app.exception
         assert section == app.title[-1].value or any(t.value == section for t in app.title)
-        assert "尚未開放" in app.info[0].value
+        assert app.caption and any(c.value for c in app.caption)
