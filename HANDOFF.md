@@ -4,20 +4,21 @@
 - 分支：`main`（尚未設定 GitHub remote，未推送或公開部署）
 - 測試環境：Windows 11、`.venv` Python 3.12.14、Streamlit 1.68.0、pytest 9.2.0
 
-## 目前狀態摘要
+## 輕量本機語意模型實測結論（Deployment Feasibility）
 
-1. **已完成並驗證的里程碑**
-   - 接手檢查點（`cd57c9a`）、B1-08～11 修正（`9eb0de3`）、部署說明與初始交接（`9cf1672`）。
-   - **Gemini 免費層官方核對**：確認 `gemini-3.5-flash-lite` 為目前免費層適用模型（原 `gemini-2.5-flash` 已轉送至該模型），無自動綁帳計費（達限回 HTTP 429），免費層約 15 RPM 且輸入輸出可能用於 Google 產品改進，因此採「受控受眾＋邀請碼＋年齡／台灣地區／逐次同意＋僅傳公開教材引文」架構，預設維持離線本機規則。
-   - **真實檔案上傳瀏覽器驗收**：
-     - 上傳 Microsoft 2024 Environmental Data Fact Sheet（`ms-data-fact-2024.pdf`，1.9 MB）：正確分類為「環境與排放揭露資料表」、全文檢索 `Scope 1` 命中 10 處、碳盤查頁正確核對 FY20–FY23 揭露小計（FY23 `144,960 + 393,134 = 538,094`，差異 `0`）。
-     - 上傳 `inventory-example.xlsx`：正確分類為「碳盤查清冊」、重算 E01 `0.474`（原報 `0.4`，差異 `+0.074`）與 R01 `2.600`（差異 `0.000`），缺件 E02/E03 標示清楚。
-     - 法規更新頁實際點擊「檢查來源變更」，正確顯示「來源內容變更，待人工驗證」並列出受影響規則 `TW-01～TW-04`，不自動改寫正式規則。
-   - **匯出檔案實地檢查**：實測檢查下載之 2 份 PDF（`pypdfium2` 確認中文字型內嵌與數值完整）與 2 份 Excel（`openpyxl` 確認 6 個工作表、分組小計及 `=B2-C2` 差異公式），內容與網頁結果完全一致。
-   - **發布前資安與部署就緒審查**：`git ls-files` 共 54 個乾淨追蹤檔，無憑證、金鑰、`.env`、`secrets.toml`、`private/`、`.venv/` 或資料庫檔案；無 Windows 專用執行期依賴；隨附 `assets/fonts/NotoSansTC.ttf`（SIL OFL 1.1）可支援 Linux 環境中文 PDF 渲染。
+在獨立暫存環境實測 `fastembed` ONNX 多語嵌入模型（CPU 推論）：
+1. `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`（Apache-2.0、磁碟約 `0.22 GB`）：單純載入與推論峰值記憶體 **`611.5–637.2 MB` RSS**，冷啟動下載加載入 `29.39s`，CPU 編碼 10 段約 `0.191s`，基準測試 Top-1 `3/6`、Top-3 `6/6`。
+2. `minishlab/potion-multilingual-128M`（MIT、磁碟約 `0.512 GB`）：峰值記憶體 **`1,084.7 MB` RSS**，基準測試 Top-1 `2/6`、Top-3 `5/6`。
+3. `intfloat/multilingual-e5-small`（MIT、約 118M 參數）：FP32 ONNX 約 `846 MB`，與 MiniLM-L12-v2 同級記憶體需求。
+- **可行性判斷**：Streamlit Community Cloud 免費層容器記憶體上限約 `1 GB`，疊加 Streamlit、PDF/Excel 解析與多使用者工作階段後，常駐載入上述 ONNX 模型有 OOM 風險，因此**不強制加入 `requirements.txt`**；改於 `sustainability/search.py` 採用「Layer 1 零記憶體開銷混合檢索（FTS5＋雙語永續／碳排概念擴展＋否定／他社／歷史／干擾語境旗標）＋ Layer 2 可選本機 ONNX 重排（`SEMANTIC_LOCAL_MODEL=1` 且已安裝 `fastembed` 時自動啟用）」。
+
+## 本次升級交付
+
+1. **`sustainability/search.py`**：新增 `hybrid_search` 與 `context_flags`。基準測試對比原 FTS5（Top-1 `0/5`），Layer 1 混合檢索達 **Top-1 `4/5`、Top-3 `5/5`**，無關查詢正確回傳空清單。
+2. **`sustainability/provider.py` 與 `sustainability/workbench.py`**：新增 `upload_refs` 與 `GEMINI_ALLOW_UPLOADS="1"` 支援，解除僅限 `PUBLIC_DEMO` 的限制；上傳文件須額外勾選「不含機密、未公開或個人資料」方可使用 Gemini 免費層短引文語意分析。`永續分析` 缺引文項目新增「以本機混合語意檢索尋找相關段落」折疊區。
+3. **`app.py`**：首頁「搜尋原文」新增「語意與跨語延伸檢索（本機混合檢索）」；以繁中「範疇二外購電力市場法排放」查詢上傳之 Microsoft 英文資料表 PDF，精確比對 `0` 筆時，混合檢索 Top-1 正確命中第 3 頁 `Table 1A (Scope 2 Location-based / Market-based)`。
 
 ## 尚未執行／需人工或授權事項
 
-1. **真實 Gemini 免費層線上語意品質實測**：本機未設定 `GEMINI_API_KEY`（未偽造金鑰），故尚未執行真實 API 呼叫；已備妥設定指引供管理者於受控環境填入免費專案金鑰與邀請碼雜湊後測試。
-2. **GitHub 推送與 Streamlit Community Cloud 公開部署**：須由使用者提供 GitHub 儲存庫並明確授權後執行推送與公開部署。
-3. **雲端環境實機檢查**：部署至 Streamlit Community Cloud（Linux / Python 3.12）後，須實際於公開網址驗證 PDF 匯出、檔案上傳與公開網址擷取。
+1. **真實 Gemini 免費層線上實測**：本機未設定 `GEMINI_API_KEY`，未進行真實外部 API 呼叫。
+2. **GitHub 推送與 Streamlit Community Cloud 公開部署**：須由使用者提供儲存庫並授權後執行。

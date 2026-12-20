@@ -6,7 +6,7 @@ from sustainability.compliance import source_impact
 from sustainability.catalog import sources, check
 from sustainability.worker import run
 from sustainability.screening import screen
-from sustainability.search import build, search
+from sustainability.search import build, hybrid_search, search
 
 from sustainability.classification import classify
 
@@ -93,10 +93,19 @@ if page == "首頁":
         phrase = st.text_input("搜尋原文", max_chars=120)
         if phrase:
             hits = search(db, phrase)
-            st.caption(f"顯示 {len(hits)} 處，最多 20 處")
+            st.caption(f"精確比對：顯示 {len(hits)} 處，最多 20 處")
             for loc, body in hits:
                 st.text(loc)
                 st.text(body)
+            with st.expander("語意與跨語延伸檢索（本機混合檢索）"):
+                sem_hits = hybrid_search(db, phrase, limit=8)
+                if sem_hits:
+                    for item in sem_hits:
+                        flag_note = f"｜提示：{'、'.join(item['flags'])}" if item["flags"] else ""
+                        st.text(f"{item['location']}（{item['method']}，分數 {item['score']}）{flag_note}")
+                        st.text(item["body"])
+                else:
+                    st.caption("未檢索到語意相近段落。")
 elif page == "永續分析":
     try:
         analysis_page()

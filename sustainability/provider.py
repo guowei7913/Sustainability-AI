@@ -28,6 +28,12 @@ def approved_refs(finding):
     return {f"E{i}": ref for i, ref in enumerate(PUBLIC_DEMO, 1) if ref in finding["引文"]}
 
 
+def upload_refs(finding):
+    if not finding.get("可選取引文") or not finding.get("引文"):
+        return {}
+    return {f"E{i}": (loc, quote[:250]) for i, (loc, quote) in enumerate(finding["引文"][:3], 1)}
+
+
 def reserve_call():
     with _quota_lock:
         now = monotonic()
@@ -60,6 +66,7 @@ class GeminiProvider:
             return os.environ.get(name) or (secrets or {}).get(name, default)
         self.model = setting("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.enabled = setting("GEMINI_TW_FREE_DEMO") == "1"
+        self.allow_uploads = setting("GEMINI_ALLOW_UPLOADS") == "1"
         self.invites = str(setting("GEMINI_INVITE_HASHES")).split()
 
     def select(self, packet):
@@ -94,12 +101,19 @@ class GeminiProvider:
         except (OSError, URLError, KeyError, IndexError, ValueError, TypeError):
             raise ValueError("服務不可用或額度已滿，使用離線規則") from None
 
-    def review(self, finding, state, *, invite, eligible, consent):
-        digest = hashlib.sha256(invite.encode()).hexdigest()
-        if not (self.enabled and self.authorized and self.key and eligible and consent and invite
-                and any(hmac.compare_digest(digest, h) for h in self.invites if re.fullmatch("[a-f0-9]{64}", h))):
-            raise ValueError("尚未取得受限示範資格、同意或金鑰，使用離線規則")
-        refs = approved_refs(finding)
+    def review(self, finding, state, *, invite="", eligible=False, consent=False, allow_uploaded=False, non_confidential=False):
+        digest = hashlib.sha256((invite or "").encode()).hexdigest()
+        invite_ok = bool(invite and any(hmac.compare_digest(digest, h) for h in self.invites if re.fullmatch("[a-f0-9]{64}", h)))
+        if allow_uploaded:
+            if not (self.enabled and self.allow_uploads and self.authorized and self.key and eligible and consent and non_confidential):
+                raise ValueError("尚未取得上傳文件語意分析資格、去機密確認、同意或金鑰，使用離線規則")
+            if self.invites and not invite_ok:
+                raise ValueError("需要有效邀請碼方可使用此伺服器金鑰，使用離線規則")
+            refs = upload_refs(finding)
+        else:
+            if not (self.enabled and self.authorized and self.key and eligible and consent and invite_ok):
+                raise ValueError("尚未取得受限示範資格、同意或金鑰，使用離線規則")
+            refs = approved_refs(finding)
         if not refs:
             raise ValueError("沒有核准外傳的適用引文，使用離線規則")
         packet = {"id": finding["ID"], "method": finding["改善與證據要求"],

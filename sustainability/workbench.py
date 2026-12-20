@@ -4,8 +4,9 @@ import streamlit as st
 
 from .compliance import analyze, rules, suggestions
 from .presentation import finding
-from .provider import GeminiProvider, approved_refs
+from .provider import GeminiProvider, approved_refs, upload_refs
 from .inventory import audit, disclosed_subtotals
+from .search import hybrid_search
 
 
 def comparison():
@@ -107,37 +108,60 @@ def analysis_page():
         row = st.selectbox("查看原文及查核方法", results, format_func=lambda r:r["ID"]+" "+r["查核項目"])
         finding(row)
         st.caption("上方結果來自本機規則分析。")
-        if st.session_state.get("public_demo") and approved_refs(row):
-            semantic_panel(row)
+        if not row["引文"]:
+            with st.expander("以本機混合語意檢索尋找相關段落"):
+                candidates = hybrid_search(db, f"{row['查核項目']} {row['改善與證據要求']}", limit=5)
+                if candidates:
+                    st.caption("本機混合檢索候選（僅供人工複核，不自動判定合規）。")
+                    for item in candidates:
+                        flag_note = f"｜提示：{'、'.join(item['flags'])}" if item["flags"] else ""
+                        st.text(f"{item['location']}（{item['method']}，分數 {item['score']}）{flag_note}")
+                        st.text(item["body"])
+                else:
+                    st.caption("未檢索到語意相近段落，仍維持證據不足或待確認。")
+        is_demo = bool(st.session_state.get("public_demo"))
+        if is_demo and approved_refs(row):
+            semantic_panel(row, allow_uploaded=False)
+        elif not is_demo and upload_refs(row):
+            semantic_panel(row, allow_uploaded=True)
 
 
-def semantic_panel(row):
+def semantic_panel(row, *, allow_uploaded=False):
     try:
         provider = GeminiProvider(st.secrets, authorized=True)
     except FileNotFoundError:
         provider = GeminiProvider(authorized=True)
-    if not (provider.enabled and provider.key and provider.invites):
-        return
-    with st.expander("受邀專業使用者：Gemini 語意分析"):
-        st.write("送出後 Google 可能保留輸入與輸出供產品改進或人工審閱。只傳送本項規則 ID、查核方法與下列公開教材引文。")
+    if allow_uploaded:
+        if not (provider.enabled and provider.allow_uploads and provider.key):
+            return
+        refs = upload_refs(row)
+    else:
+        if not (provider.enabled and provider.key and provider.invites):
+            return
+        refs = approved_refs(row)
+    title = "Gemini 語意分析（上傳文件候選引文）" if allow_uploaded else "受邀專業使用者：Gemini 語意分析"
+    with st.expander(title):
+        st.write("送出後 Google 可能保留輸入與輸出供產品改進或人工審閱。只傳送本項規則 ID、查核方法與下列短引文。")
         st.text(row["ID"] + "　" + row["改善與證據要求"])
-        for location, quote in approved_refs(row).values():
+        for location, quote in refs.values():
             st.text(f"{location}　{quote}")
         with st.form("gemini_" + st.session_state.doc_key + row["ID"], clear_on_submit=True):
-            invite = st.text_input("個人邀請碼", type="password")
+            invite = st.text_input("個人邀請碼", type="password") if (not allow_uploaded or provider.invites) else ""
             eligible = st.checkbox("我已年滿十八歲，目前位於台灣，並以專業身分使用。")
+            non_conf = st.checkbox("我確認上述引文不含機密、未公開或個人資料。") if allow_uploaded else True
             consent = st.checkbox("我同意本次將上述規則與引文傳送至 Google Gemini。")
             submit = st.form_submit_button("送出本次語意分析")
         if submit:
             try:
                 result = provider.review(row, st.session_state.setdefault("ai", {}), invite=invite,
-                                         eligible=eligible, consent=consent)
+                                         eligible=eligible, consent=consent,
+                                         allow_uploaded=allow_uploaded, non_confidential=non_conf)
             except ValueError as error:
                 st.info(str(error))
                 return
             st.caption("Gemini 語意輔助，請核對原文。正式查核與排放數值仍採本機結果。")
-            for label, (message, refs) in zip(("語意分析", "改善建議"), result):
+            for label, (message, cites) in zip(("語意分析", "改善建議"), result):
                 st.write(label)
                 st.text(message)
-                for location, quote in refs:
+                for location, quote in cites:
                     st.text(f"{location}　{quote}")
