@@ -27,7 +27,7 @@ def test_public_report(name):
     else:
         pytest.skip("需要公開原件或啟用 PUBLIC_REPORTS_LIVE")
     assert doc["source"]==URLS[name]
-    assert screen(doc["rows"])[0] == {"tw":"混合型文件","ms":"永續報告書","fact":"混合型文件"}[name]
+    assert screen(doc["rows"])[0] == {"tw":"永續報告書","ms":"永續報告書","fact":"環境與排放揭露資料表"}[name]
     db=build(doc["rows"])
     originals=dict(doc["rows"])
     if name=="fact":

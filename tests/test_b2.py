@@ -36,3 +36,17 @@ def test_custom_subtotals_separate_incompatible_bases():
     detail,sub=audit(db)
     assert [r["重算 tCO2e"] for r in detail]==["0.2"]*4
     assert sorted(sub.values())==["0.2","0.2","0.4"] and any("AR6" in k and "乙" in k and v=="0.4" for k,v in sub.items())
+
+
+def test_primary_and_independent_components():
+    from sustainability.screening import assess
+    report=[("第1頁","2025 永續報告書"),("第2頁","目錄：公司治理與重大主題"),("第3頁","本公司創立於1964年。"),
+            ("第9頁","本年燃料排放係數、Scope 1 與排放合計 250 公噸。")]
+    result=assess(report)
+    assert result.primary=="永續報告書" and "碳揭露核對" in result.modes
+    assert all("1964" not in q for part in result.evidence.values() for _,q in part)
+    appendix=[("第10頁","GHG inventory report"),("第11頁","Organizational boundary covers our plant. Direct emissions: 250 metric tons.")]
+    assert assess(appendix).primary=="組織型溫室氣體盤查報告"
+    assert assess(report+appendix).primary=="混合型文件"
+    for text in ("教材答案：排放源搭配活動數據，每題配分占總成績 15%。","Exam: activity data and emission factors account for 20% of the grade."):
+        assert not assess([("段落 1",text)]).modes

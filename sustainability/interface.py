@@ -11,7 +11,7 @@ from .compliance import analyze
 from .inventory import CUSTOM, audit, disclosed_subtotals
 from .presentation import fields, finding
 from .reports import LIMITATION, export, snapshot
-from .screening import screen
+from .screening import assess
 from .search import build
 from .worker import run
 
@@ -30,14 +30,16 @@ def clear_document():
     previous = st.session_state.pop("document", None)
     if previous:
         previous[-1].close()
-    for key in ("profile", "ai"):
+    for key in ("profile", "ai","assessment","confirmed_type"):
         st.session_state.pop(key,None)
     st.session_state.doc_key = uuid4().hex
 
 
 def replace_document(doc):
     clear_document()
-    label, evidence = screen(doc["rows"])
+    result = assess(doc["rows"])
+    st.session_state.assessment = result
+    label,evidence = result.primary,result.evidence
     index = build(doc["rows"])
     st.session_state.document = (doc["source"],label,evidence,doc["warnings"],index)
 

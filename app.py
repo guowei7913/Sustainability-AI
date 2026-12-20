@@ -72,11 +72,24 @@ if page == "首頁":
     if "document" in st.session_state:
         source, label, evidence, warnings, db = st.session_state.document
         st.text(source)
-        st.write(label)
-        if evidence:
-            st.table([{"類別":kind,"來源位置":loc,"依據":q} for kind,items in evidence.items() for loc,q in items])
-        for warning in warnings:
-            st.warning(warning)
+        assessment = st.session_state.assessment
+        st.write("主要文件類型",assessment.primary)
+        st.write("另含資料","、".join(assessment.categories) or "未辨識到其他類別")
+        st.write("可用分析","、".join(assessment.modes) or "待確認，暫停分析")
+        st.caption(assessment.uncertainty)
+        if assessment.choices:
+            options = ["尚未確認",*assessment.choices]
+            choice = st.selectbox("人工確認文件類型",options,index=options.index(st.session_state.get("confirmed_type") or "尚未確認"),key="choice_"+st.session_state.doc_key)
+            confirmed = None if choice=="尚未確認" else choice
+            st.session_state.confirmed_type = confirmed
+            st.session_state.document = (source,confirmed or assessment.primary,evidence,warnings,db)
+        with st.expander("分類依據及擷取限制"):
+            if evidence:
+                st.table([{"判讀依據":kind,"來源位置":loc,"原文":q} for kind,items in evidence.items() for loc,q in items])
+            for warning in warnings:
+                st.warning(warning)
+        if warnings:
+            st.caption("部分頁面文字量不足，請人工查看原頁。不能據此判定缺漏揭露或必須 OCR。")
         phrase = st.text_input("搜尋原文", max_chars=120)
         if phrase:
             hits = search(db, phrase)

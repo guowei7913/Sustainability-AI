@@ -33,7 +33,7 @@ def extract(data, mime=""):
         for i, page in enumerate(pdf, 1):
             text = page.get_textpage().get_text_bounded()
             if len(re.findall(r"[^\W_]", text)) < 5:
-                warnings.append(f"第 {i} 頁文字不足，可能需 OCR")
+                warnings.append(f"第 {i} 頁可擷取文字不足，請核對原頁或文字層")
             else:
                 add(f"第 {i} 頁", text)
             page.close()

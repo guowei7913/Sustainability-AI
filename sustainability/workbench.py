@@ -30,7 +30,7 @@ def inventory_page():
         st.download_button(label, path.read_bytes(), file_name=path.name)
     st.caption("在首頁匯入清冊，再回此頁驗算。Scope 2 公用售電業與市場法不可合併。冷媒須使用已逸散質量及經確認的 GWP。")
     doc = st.session_state.get("document")
-    if doc and doc[1] in ("碳盤查清冊", "混合型文件", "組織型溫室氣體盤查報告", "永續報告書"):
+    if doc and doc[1] in ("環境與排放揭露資料表","碳盤查清冊", "混合型文件", "組織型溫室氣體盤查報告", "永續報告書"):
         rows, totals = audit(doc[-1])
         if rows:
             st.dataframe(rows)
