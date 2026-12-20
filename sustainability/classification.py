@@ -17,6 +17,9 @@ SIGNALS = {
 
 def classify(text: str) -> Classification:
     content = normalize_text(text)
+    from .screening import STORY
+    if STORY.search(content):
+        return Classification("未辨識到相關內容，停止分析")
     if not content:
         return Classification("缺少文字")
 

@@ -9,6 +9,7 @@ from openpyxl import load_workbook
 
 from .compliance import analyze
 from .inventory import CUSTOM, audit, disclosed_subtotals
+from .presentation import fields, finding
 from .reports import LIMITATION, export, snapshot
 from .screening import screen
 from .search import build
@@ -25,15 +26,19 @@ def reset():
     st.session_state.clear()
 
 
-def replace_document(doc):
-    label, evidence = screen(doc["rows"])
-    index = build(doc["rows"])
-    previous = st.session_state.get("document")
+def clear_document():
+    previous = st.session_state.pop("document", None)
     if previous:
         previous[-1].close()
-    for k in ("profile","ai"):
-        st.session_state.pop(k,None)
+    for key in ("profile", "ai"):
+        st.session_state.pop(key,None)
     st.session_state.doc_key = uuid4().hex
+
+
+def replace_document(doc):
+    clear_document()
+    label, evidence = screen(doc["rows"])
+    index = build(doc["rows"])
     st.session_state.document = (doc["source"],label,evidence,doc["warnings"],index)
 
 
@@ -48,7 +53,13 @@ def demo():
                                    "GRI":"自願採用","版本比對日":"2025-08-01"}
         st.success("已載入教學條件，可開啟分析結果。")
     if st.button("載入錯誤碳清冊示範"):
-        doc = run("file","教學案例｜錯誤清冊.xlsx",(ASSETS/"inventory-example.xlsx").read_bytes())
+        clear_document()
+        try:
+            with st.spinner("讀取示範清冊"):
+                doc = run("file","教學案例｜錯誤清冊.xlsx",(ASSETS/"inventory-example.xlsx").read_bytes())
+        except (ValueError,OSError):
+            st.error("示範清冊未載入，已清除前份文件。請稍後重試或使用碳盤查頁的範本。")
+            return
         replace_document(doc)
         st.success("已載入清冊，可開啟碳盤查或分析結果。")
     st.write("規範比較案例：開啟「規範比較」，對照台灣指定查驗與 GRI 外部確信揭露。")
@@ -84,7 +95,7 @@ def results_page():
     st.write("文件分類",doc[1])
     if profile:
         with st.expander("已確認企業條件"):
-            st.json(profile)
+            fields(profile)
     if findings:
         counts = Counter(r["狀態"] for r in findings)
         st.subheader("查核結果分布")
@@ -96,7 +107,7 @@ def results_page():
         else:
             st.dataframe([{k:r[k] for k in ("ID","查核項目","狀態","原因","改善與證據要求")} for r in priority])
         selected = st.selectbox("逐項查閱證據與來源",findings,format_func=lambda r:r["ID"]+"　"+r["查核項目"])
-        st.json(selected)
+        finding(selected)
     if rows:
         st.subheader("排放計算與差異")
         st.dataframe(rows)

@@ -31,16 +31,26 @@ def rules():
 def suggestions(db):
     patterns = {"報告年度": r"(20\d{2})\s*(?:年(?:度)?永續報告|Environmental Sustainability Report)",
                 "盤查年度": r"盤查年度[：:\s]*(20\d{2})", "所在地": r"(?:總部|所在地)[：:\s]*(台灣|臺灣)",
-                "產業": r"產業別[：:\s]*(製造業|非製造業)", "上市櫃": r"(上市|上櫃)公司",
+                "產業": r"產業別[：:\s]*(製造業|非製造業)", "上市櫃": r"^(?:本公司(?:目前(?:為|是)|現為|為|是)|本公司上市櫃狀態[：:])\s*(上市|上櫃)(?:公司)?[。.]?$",
                 "規模": r"實收資本額[：:\s]*([^\r\n。]{2,32})",
                 "納管": r"公告納管[：:]\s*(是|否)", "指定查驗": r"指定查驗[：:]\s*(是|否)",
                 "組織邊界": r"組織邊界[：:]([^\r\n。]{2,60})"}
-    found = {}
+    found, conflicts = {}, set()
     for loc, text in db.execute("SELECT location,body FROM passages LIMIT 50"):
-        for field, pattern in patterns.items():
-            m = re.search(pattern, text, re.I)
-            if field not in found and m:
-                found[field] = (m[1], loc)
+        if re.search(r"本公司[^。！？\n]{0,16}(?:並非|不是|已非|不再|尚未|未)(?:上市|上櫃)",text):
+            conflicts.add("上市櫃")
+        for sentence in re.split(r"[。！？\r\n]+", text):
+            sentence = sentence.strip()
+            if re.search(r"並非|不是|不屬|曾經|以前|曾為|過去|未來|預計|假設|引用|供應商|客戶|子公司|他公司|表示|[「」『』“”]",sentence):
+                continue
+            for field, pattern in patterns.items():
+                match = re.search(pattern, sentence)
+                if match:
+                    if field in found and found[field][0] != match[1]:
+                        conflicts.add(field)
+                    found.setdefault(field,(match[1],loc,sentence[:350] if len(sentence)<=350 else match[0]))
+    for field in conflicts:
+        found.pop(field,None)
     return found
 
 
@@ -117,7 +127,7 @@ def _analyze(db, profile, pending=()):
     for r in catalog:
         applies, applicability_note = applicability(r, profile)
         reason = applicability_note
-        status = "不適用" if applies is False else "證據不足"
+        status = "不適用" if applies is False else ("待人工確認" if applies is None else "證據不足")
         citations = []
         if applies is True:
             for term in r.terms.split("|"):
@@ -128,13 +138,15 @@ def _analyze(db, profile, pending=()):
                         citations.append((loc, quote))
             if citations:
                 status, reason = "證據不足", "已有候選引文，請依查核方法回查完整上下文"
+                reliable = [(loc,q) for loc,q in citations if not re.search(
+                    r"舉例|假設|範例|樣張|請勿|沒有|假如|並非|並未|尚未|不是|無效|已停用|曾經|不再|以前|for example|not our|invalid", q, re.I)]
                 excerpts = " ".join(q.lower() for _,q in citations)
                 if r.id == "S2-01" and not any(t in excerpts for t in ("location-based","地點法","區域基礎")):
                     reason = "候選引文未能確認範疇二地點法數值及契約工具說明，請回查完整排放表。"
                 if r.id == "GHG-02" and not any(t in excerpts for t in ("recalculat","重算","重新計算")):
                     reason = "已檢出基準年線索，候選引文仍不足以確認基準年排放資料與重算政策。"
                 if r.article == "2-3 a":
-                    for _, quote in citations:
+                    for _, quote in reliable:
                         period = re.search(r"本報告書期間為\s*(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日至\s*(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", quote)
                         if period and "每年定期編製" in quote:
                             try:
@@ -144,7 +156,7 @@ def _analyze(db, profile, pending=()):
                             except ValueError:
                                 pass
                 if r.article == "2-3 c":
-                    for _, quote in citations:
+                    for _, quote in reliable:
                         match = re.search(r"(?:本報告書發布日期|本報告出版日期)[：:]\s*(20\d{2})[-年/](\d{1,2})[-月/](\d{1,2})(?:日|\b)", quote)
                         if match:
                             try:
@@ -154,12 +166,12 @@ def _analyze(db, profile, pending=()):
                             if published.isoformat() == profile.get("版本比對日"):
                                 status, reason = "符合", "明示的報告發布日與已確認日期一致"
                 if r.id == "ENV-02":
-                    for _, quote in citations:
+                    for _, quote in reliable:
                         amount = re.search(r"年度排放總量[：:]\s*(\d+(?:\.\d+)?)\s*公噸\s*(?:CO2e|CO₂e|二氧化碳當量)", quote, re.I)
                         if amount and len(amount[1].partition(".")[2]) != 3:
                             status, reason = "可改善", "已標出公噸當量；年度總量的顯示精度須核對小數三位原表"
                 if r.article == "2-3 d":
-                    for _, quote in citations:
+                    for _, quote in reliable:
                         if re.search(r"聯絡信箱\s*[：:]\s*\S+@\S*[,，]\S+", quote):
                             status, reason = "可改善", "原文信箱含不尋常標點，建議回查原頁並核對地址"
                         if re.search(r"(?:聯絡信箱|報告書信箱|report contact)\s*[：:]\s*[\w.+-]+@[\w.-]+\.[a-z]{2,}(?=\s|$)", quote, re.I):
@@ -169,7 +181,7 @@ def _analyze(db, profile, pending=()):
             else:
                 reason = "索引未找到可引用片段，仍須查閱圖表、附件或其他用語"
         if applies is not False and r.url in pending:
-            status, reason = "證據不足", "來源狀態待確認，暫停作成結論"
+            status, reason = "待人工確認", "來源狀態待確認，暫停作成結論"
         results.append({"ID": r.id, "規範": r.standard, "版本": r.version, "生效": r.effective,
                         "條文": r.article, "查核項目": r.title, "適用條件": r.condition, "適用性說明": applicability_note,
                         "可選取引文": applies is True and r.url not in pending, "狀態": status, "原因": reason, "引文": citations, "官方來源": r.url,

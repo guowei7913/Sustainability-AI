@@ -1,5 +1,6 @@
 import streamlit as st
-from sustainability.interface import demo, reset, replace_document, results_page, extended_template
+from sustainability.interface import demo, reset, clear_document, replace_document, results_page, extended_template
+from sustainability.presentation import fields
 from sustainability.workbench import analysis_page, inventory_page, comparison
 from sustainability.compliance import source_impact
 from sustainability.catalog import sources, check
@@ -49,22 +50,31 @@ if page == "首頁":
     upload = st.file_uploader("選擇文件（最多 24 MiB）", type=["pdf", "xlsx", "docx"], max_upload_size=24)
     url = st.text_input("或輸入公開網址")
     if st.button("解析並建立索引"):
+        clear_document()
         try:
             if bool(upload) == bool(url):
                 raise ValueError("請選擇一個檔案或一個網址")
             with st.spinner("正在擷取原文、分類並建立索引"):
                 doc = run("file", upload.name, upload.getvalue()) if upload else run("url", url)
                 replace_document(doc)
-        except (ValueError, OSError):
-            st.error("匯入失敗。請檢查格式、大小及網址；掃描本請先 OCR。")
-            if "document" in st.session_state:
-                st.caption("下方仍顯示上次成功匯入的文件。")
+        except (ValueError, OSError) as err:
+            message = str(err)
+            actions = [("OCR","沒有可擷取的文字，請先 OCR 再匯入。"),
+                       ("超過","文件超過處理限制，請縮小檔案或分批上傳。"),
+                       ("拒絕","此網址或轉址遭阻擋，請改用可公開存取的官方原件。"),
+                       ("稍後","目前解析工作已滿，請稍後重試。"),
+                       ("格式","內容格式無法解析，請重新存成 PDF、DOCX 或 XLSX。")]
+            st.error(next((tip for token,tip in actions if token in message),
+                          "匯入未完成。請確認來源可公開讀取，或下載原件後改用檔案匯入。"))
+            if bool(upload) == bool(url):
+                st.info("請只選一個檔案或只填一個公開網址，再按解析。")
+            st.caption("已清除前份文件及其分析結果。")
     if "document" in st.session_state:
         source, label, evidence, warnings, db = st.session_state.document
         st.text(source)
         st.write(label)
         if evidence:
-            st.json(evidence)
+            st.table([{"類別":kind,"來源位置":loc,"依據":q} for kind,items in evidence.items() for loc,q in items])
         for warning in warnings:
             st.warning(warning)
         phrase = st.text_input("搜尋原文", max_chars=120)
@@ -109,11 +119,19 @@ elif page == "法規更新":
     if query:
         st.table(search(st.session_state.reg_index, query))
     record = st.selectbox("官方來源", records, format_func=lambda r: r["publisher"] + "｜" + r["title"])
-    st.json(record)
+    fields({"發布機構":record["publisher"],"規範":record["title"],"版本":record["version"],"條文":record["section"],
+            "適用對象":record["audience"],"來源證據":record["evidence"],"核對狀態":record["status"]})
+    st.link_button("查閱官方來源",record["url"])
+    st.caption("來源檢查只比對網頁內容；正式規則須經人工核准。")
+    if record["url"] in st.session_state.get("pending",set()):
+        ids,_ = source_impact(record,{}, "待確認")
+        st.warning("前次來源檢查待確認。影響項目：" + ("、".join(ids) or "目前沒有正式查核項目"))
     if st.button("檢查來源變更"):
         item, status = check(record, st.session_state.setdefault("observations", {}))
         st.write(status)
-        st.json(item)
+        if item:
+            with st.expander("技術資訊：最近成功時間與 SHA-256"):
+                fields({"成功時間":item.get("checked"),"目前雜湊":item.get("hash"),"上次雜湊":item.get("previous")})
         affected, uncertain = source_impact(record, item, status)
         pending = st.session_state.setdefault("pending", set())
         if uncertain:

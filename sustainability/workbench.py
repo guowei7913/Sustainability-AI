@@ -3,6 +3,7 @@ from pathlib import Path
 import streamlit as st
 
 from .compliance import analyze, rules, suggestions
+from .presentation import finding
 from .provider import MockProvider, assist
 from .inventory import audit, disclosed_subtotals
 
@@ -33,7 +34,7 @@ def inventory_page():
         rows, totals = audit(doc[-1])
         if rows:
             st.dataframe(rows)
-            st.write("可驗算列小計（tCO₂e）", totals)
+            st.table([{"邊界與方法":k,"小計 tCO₂e":v} for k,v in totals.items()]) if totals else st.caption("沒有可列入小計的數值。")
         else:
             st.write("缺少範本格式的原始活動資料，未執行排放量重算。")
             summaries = disclosed_subtotals(doc[-1])
@@ -51,7 +52,10 @@ def analysis_page():
         return
     db = doc[-1]
     hint = suggestions(db)
-    st.write("文件線索（待確認）", hint)
+    confirmed = st.session_state.get("profile",{})
+    if hint:
+        with st.expander("查看企業條件線索與原文"):
+            st.table([{"條件":k,"候選值":v,"位置":loc,"原文":q} for k,(v,loc,q) in hint.items()])
     with st.form("profile_" + st.session_state.get("doc_key", "")):
         p = {}
         for field, options in {"所在地":["台灣","其他"],"上市櫃":["上市","上櫃","其他"],
@@ -59,13 +63,13 @@ def analysis_page():
                 "主張例外":["是","否"], **{k:["自願採用","企業承諾","法域要求（使用者確認）","未採用"]
                                        for k in ("GRI","ISSB","GHG Protocol")}}.items():
             choices = ["", *options]
-            candidate = hint.get(field, ("",))[0].replace("臺灣","台灣")
+            candidate = confirmed.get(field,hint.get(field, ("",))[0]).replace("臺灣","台灣")
             p[field] = st.selectbox(field, choices, index=choices.index(candidate) if candidate in choices else 0,
                                     format_func=lambda x:x or "待確認")
         for field in ("報告年度","盤查年度","規模","組織邊界"):
-            p[field] = st.text_input(field, value=hint.get(field, ("",))[0])
+            p[field] = st.text_input(field, value=confirmed.get(field,hint.get(field, ("",))[0]))
         for field, label in [("期間起日","ISSB 年度報導期間起日"),("版本比對日","報告發布／永續報告申報版本比對日"),("盤查申報日","盤查申報版本比對日")]:
-            day = st.date_input(label, value=None)
+            day = st.date_input(label, value=confirmed.get(field) or None)
             p[field] = day.isoformat() if day else None
         submitted = st.form_submit_button("確認條件並查核")
     if submitted:
@@ -78,7 +82,11 @@ def analysis_page():
         results = analyze(db, st.session_state.profile, st.session_state.get("pending", set()))
         st.dataframe([{k:v for k,v in r.items() if k in ("ID","規範","查核項目","狀態","原因")} for r in results])
         row = st.selectbox("查看原文及查核方法", results, format_func=lambda r:r["ID"]+" "+r["查核項目"])
-        st.json(row)
+        finding(row)
         st.caption("使用離線規則。Mock 只示範候選引文選取，不連線至 Gemini。")
         if st.button("示範引文驗證"):
-            st.write(assist(MockProvider(), row, st.session_state.setdefault("ai", {})))
+            answer = assist(MockProvider(), row, st.session_state.setdefault("ai", {}))
+            if isinstance(answer,tuple):
+                st.text(f"{answer[0]}　{answer[1]}")
+            else:
+                st.caption(answer)
