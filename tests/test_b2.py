@@ -23,3 +23,16 @@ def test_each_s2_dependency_blocks_conclusions():
         assert hold and "S2-01" in ids
         finding=next(x for x in analyze(build([]),p,{url}) if x["ID"]=="S2-01")
         assert finding["狀態"]=="待人工確認" and not finding["可選取引文"]
+
+
+def test_custom_subtotals_separate_incompatible_bases():
+    from sustainability.inventory import HEADERS,CUSTOM,audit
+    header=HEADERS+CUSTOM
+    rows=[header]
+    for i,(version,source) in enumerate([("AR4","甲"),("AR6","乙"),("AR6","乙"),("AR6","丙")]):
+        rows.append([str(i),"油","甲廠","台灣","2024","1","自訂方法","CUSTOM-CO2e","100","L",version,"","",
+                     "2","L","台灣","2024",source,"自訂方法","1",version])
+    db=build([(f"盤查!{chr(65+c)}{n}",v) for n,row in enumerate(rows,1) for c,v in enumerate(row) if v])
+    detail,sub=audit(db)
+    assert [r["重算 tCO2e"] for r in detail]==["0.2"]*4
+    assert sorted(sub.values())==["0.2","0.2","0.4"] and any("AR6" in k and "乙" in k and v=="0.4" for k,v in sub.items())

@@ -108,9 +108,9 @@ def audit(index):
                     raise ValueError("原報值單位無效")
                 reported = number(r["原報值"]) / (1000 if r["原報單位"] == "kgCO2e" else 1)
                 delta = value - reported
-            group = (r["組織邊界"], r["年度"], str(r["Scope"]), r["方法"])
+            group = (r["組織邊界"], r["年度"], str(r["Scope"]), r["方法"], r["地區"], r["GWP版本"], r["排放係數代碼"], source)
             if r["排放係數代碼"] == "CUSTOM-CO2e":
-                group += ("自訂未驗證",)
+                group += ("自訂未驗證", r["係數分母"], str(number(r["係數值"]).normalize()))
             if r["排放係數代碼"] in FUELS:
                 result.update({k:str(v) for k,v in fuel_gases(r).items()})
             totals[group] += value

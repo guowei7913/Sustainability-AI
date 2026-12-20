@@ -12,7 +12,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-LIMITATION = "本報告供教學及初審使用。證據不足需回查原件；未涵蓋的要求、ISO 授權全文及法律適用仍須專業審閱。自訂係數未經官方驗證。"
+LIMITATION = "本報告供教學及初審使用。證據不足需回查原件；未涵蓋的要求、ISO 授權全文及法律適用仍須專業審閱。不同地區、來源、方法或 GWP 的小計不可視為一致基準總量。自訂係數未經官方驗證。"
 _slots = BoundedSemaphore(1)
 
 
