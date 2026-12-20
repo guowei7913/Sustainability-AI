@@ -329,5 +329,20 @@
     "status": "查核項目已核對",
     "observed_hash": "cf61d07498cd13e36c840d6e4e9841fc2c25364cf5493a93a481f35c1995228c",
     "observed_at": "2026-12-19T11:56:45.627624+00:00"
+  },
+  {
+    "publisher": "ISSB",
+    "title": "IFRS S2 Climate-related Disclosures",
+    "url": "https://www.ifrs.org/issued-standards/ifrs-sustainability-standards-navigator/ifrs-s2-climate-related-disclosures/",
+    "section": "正式準則概覽",
+    "version": "2023 原始發布",
+    "published": "2023-06-26",
+    "effective": "2024-01-01",
+    "audience": "採用 IFRS S2 的報導個體",
+    "obligation": "視管轄地採用而定",
+    "evidence": "官方實施支援頁記載原準則發布日及生效日。",
+    "checks": [],
+    "checked": "2026-12-20T06:59:55.024018+00:00",
+    "status": "已定位正式來源；未比對全文"
   }
 ]

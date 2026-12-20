@@ -177,7 +177,7 @@
         "id": "GRI-05",
         "article": "2-3 d",
         "title": "聯絡窗口",
-        "terms": "聯絡|聯繫|contact",
+        "terms": "聯絡|聯繫|諮詢|contact",
         "method": "核對本報告之有效格式聯絡資訊"
       },
       {
@@ -298,6 +298,11 @@
         "terms": "範疇一|scope 1|location-based|地點法",
         "method": "分別核對三範疇、單位及適用豁免；範疇二核對地點法及理解其數值所需的契約工具資訊。"
       }
+    ],
+    "dependencies": [
+      "https://www.ifrs.org/news-and-events/news/2025/12/issb-issues-targeted-amendments-ifrs-s2/",
+      "https://www.ifrs.org/supporting-implementation/supporting-materials-for-ifrs-sustainability-disclosure-standards/ifrs-s2/",
+      "https://www.ifrs.org/issued-standards/ifrs-sustainability-standards-navigator/ifrs-s2-climate-related-disclosures/"
     ]
   },
   {

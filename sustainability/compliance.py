@@ -20,6 +20,10 @@ class Rule:
     title: str
     terms: str
     method: str
+    dependencies: tuple = ()
+
+    def uses(self, url):
+        return url == self.url or url in self.dependencies
 
 
 def rules():
@@ -89,7 +93,9 @@ def applicability(rule, p):
     if rule.effective and not basis:
         return None, "需確認準則期間起日或發布／申報時點"
     if rule.effective and date.fromisoformat(basis) < date.fromisoformat(rule.effective):
-        return False, "該版本當時尚未生效；舊版或提前適用須另查"
+        if domestic:
+            return None, "缺少該時點已核實的條文版本；修訂日期不能推定義務起日"
+        return False, "此準則版本當時尚未生效；提前採用須另核"
     if rule.standard == "IFRS S2" and basis and basis >= "2027-01-01":
         return None, "2027 年起之修訂適用性待核，不以原版定案"
     if cond == "GHG Protocol" and int(p[year_field]) < 2004:
@@ -98,7 +104,7 @@ def applicability(rule, p):
 
 
 def source_impact(record, observed, status):
-    ids = [r.id for r in rules() if r.url == record["url"]]
+    ids = [r.id for r in rules() if r.uses(record["url"])]
     baseline = record.get("observed_hash")
     uncertain = "失敗" in status or not baseline or observed.get("hash") != baseline
     return ids, uncertain
@@ -118,6 +124,13 @@ def analyze(db, profile, pending=()):
         _analysis_slots.release()
 
 
+EXCLUDED = re.compile(r"舉例|假設|範例|樣張|請勿|沒有|假如|並非|並未|尚未|不是|無效|已停用|曾經|不再|以前|教案|教材|例如|供應商表示|for example|not our|invalid|hypothetical|training example",re.I)
+REPORT_CONTACT = re.compile(
+    r"(?:^|[。\n])\s*(?:本(?:公司|集團)?(?:永續)?報告(?:書)?(?:諮詢|問題|詢問|聯絡)(?:窗口|信箱|電子郵件)|"
+    r"(?:questions|inquiries) about (?:our|this) (?:sustainability )?report[, ]+contact)"
+    r"[：:\s]+[\w.+-]+@[\w.-]+\.[a-z]{2,}(?=\s|$)",re.I)
+
+
 def _analyze(db, profile, pending=()):
     results = []
     catalog = rules()
@@ -125,10 +138,11 @@ def _analyze(db, profile, pending=()):
     peers = {"上市":"GRI-01","上櫃":"S1-01","納管":"GHG-01","GHG Protocol":"ENV-01",
              "GRI":"S1-02","ISSB":"TW-02"}
     for r in catalog:
+        on_hold = any(r.uses(url) for url in pending)
         applies, applicability_note = applicability(r, profile)
         reason = applicability_note
         status = "不適用" if applies is False else ("待人工確認" if applies is None else "證據不足")
-        citations = []
+        citations, reliable = [], []
         if applies is True:
             for term in r.terms.split("|"):
                 for loc, body in search(db, term)[:3]:
@@ -136,10 +150,10 @@ def _analyze(db, profile, pending=()):
                     quote = body[max(0, pos-70):pos+180]
                     if (loc, quote) not in citations:
                         citations.append((loc, quote))
+                        if not EXCLUDED.search(body):
+                            reliable.append((loc,quote))
             if citations:
                 status, reason = "證據不足", "已有候選引文，請依查核方法回查完整上下文"
-                reliable = [(loc,q) for loc,q in citations if not re.search(
-                    r"舉例|假設|範例|樣張|請勿|沒有|假如|並非|並未|尚未|不是|無效|已停用|曾經|不再|以前|for example|not our|invalid", q, re.I)]
                 excerpts = " ".join(q.lower() for _,q in citations)
                 if r.id == "S2-01" and not any(t in excerpts for t in ("location-based","地點法","區域基礎")):
                     reason = "候選引文未能確認範疇二地點法數值及契約工具說明，請回查完整排放表。"
@@ -174,17 +188,22 @@ def _analyze(db, profile, pending=()):
                     for _, quote in reliable:
                         if re.search(r"聯絡信箱\s*[：:]\s*\S+@\S*[,，]\S+", quote):
                             status, reason = "可改善", "原文信箱含不尋常標點，建議回查原頁並核對地址"
-                        if re.search(r"(?:聯絡信箱|報告書信箱|report contact)\s*[：:]\s*[\w.+-]+@[\w.-]+\.[a-z]{2,}(?=\s|$)", quote, re.I):
-                            status, reason = "符合", "已找到明示的報告聯絡信箱；未驗證信箱投遞能力"
-                if r.id == "ENV-09" and any(re.search(r"本(?:次|年度)查驗(?:結果)?為有限保證", q) for _, q in citations):
-                    status, reason = "疑似不符合", "文件明示有限保證，須回查當期查驗聲明及範圍"
+                        if REPORT_CONTACT.search(quote):
+                            status, reason = "符合", "同一段明示本報告的諮詢窗口；投遞能力未驗證"
+                if r.id == "ENV-09":
+                    year = re.escape(str(profile.get("盤查年度","")))
+                    boundary = re.escape(str(profile.get("組織邊界","")))
+                    statement = rf"本公司[的之\s]*{year}\s*年(?:度)?[的之\s]*{boundary}[的之\s]*(?:溫室氣體)?盤查(?:清冊及報告書|報告書及清冊)[，、：:\s]*(?:本次)?查驗結果為有限保證"
+                    if any(re.search(statement,q) for _,q in reliable):
+                        status, reason = "疑似不符合", "當期組織邊界及清冊與報告書均明示有限保證，須回查簽署聲明"
+
             else:
                 reason = "索引未找到可引用片段，仍須查閱圖表、附件或其他用語"
-        if applies is not False and r.url in pending:
+        if applies is not False and on_hold:
             status, reason = "待人工確認", "來源狀態待確認，暫停作成結論"
         results.append({"ID": r.id, "規範": r.standard, "版本": r.version, "生效": r.effective,
                         "條文": r.article, "查核項目": r.title, "適用條件": r.condition, "適用性說明": applicability_note,
-                        "可選取引文": applies is True and r.url not in pending, "狀態": status, "原因": reason, "引文": citations, "官方來源": r.url,
+                        "可選取引文": applies is True and not on_hold, "狀態": status, "原因": reason, "引文": citations, "官方來源": r.url,
                         "改善與證據要求": r.method, "證據程度": "欄位可核" if status == "符合" else "需複核",
                         "比較": DIFFERENCES[r.condition], "比較來源": links[peers[r.condition]], "限制": "僅評估此項揭露；圖表、附件及例外需人工核對"})
     return results

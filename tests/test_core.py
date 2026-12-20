@@ -23,7 +23,7 @@ def profile():
 
 @pytest.mark.parametrize(("rule_id","changes","expected"), [
     ("TW-01", {"上市櫃":"上櫃"}, False), ("OTC-02",{"上市櫃":"上櫃"},True),
-    ("TW-01", {"版本比對日":"2024-10-01"}, False), ("ENV-09", {"指定查驗":""},None),
+    ("TW-01", {"版本比對日":"2024-10-01"}, None), ("ENV-09", {"指定查驗":""},None),
     ("ENV-05", {"產業":"非製造業"},False), ("GRI-01",{"GRI":"未採用"},False),
     ("S1-01",{"ISSB":"企業承諾","期間起日":"2023-01-01"},False),
     ("OTC-01",{"上市櫃":"上櫃","主張例外":"是","規模":""},None),
@@ -34,7 +34,7 @@ def test_applicability(rule_id,changes,expected):
 
 
 def test_rules_and_statuses():
-    rows = [("段落 2","報告聯絡信箱：esg@example.org"), ("段落 3","本次查驗結果為有限保證。"),
+    rows = [("段落 2","本公司永續報告諮詢信箱：esg@example.org"), ("段落 3","本公司2025年度甲廠盤查清冊及報告書，查驗結果為有限保證。"),
             ("段落 4","報導期間。本報告書期間為 2026 年 1 月 1 日至 2026 年 12 月 31 日，每年定期編製報告。")]
     db=build(rows)
     result={r["ID"]:r for r in analyze(db,profile())}
@@ -159,7 +159,7 @@ def test_entire_catalog_against_confirmed_and_missing_conditions(item):
     assert applicability(item,{})[0] is None
     if item.effective:
         past=p | {"版本比對日":"2000-01-01","盤查申報日":"2000-01-01","期間起日":"2000-01-01"}
-        assert applicability(item,past)[0] is False
+        assert applicability(item,past)[0] is (None if item.condition in ("上市","上櫃","納管") else False)
     else:
         assert item.condition == "GHG Protocol"
         assert applicability(item,p | {"盤查年度":"2000"})[0] is False
