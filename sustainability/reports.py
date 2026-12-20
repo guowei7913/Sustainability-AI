@@ -110,7 +110,7 @@ def pdf(report):
         line("　".join(f"{key} {count} 項" for key,count in Counter(r["狀態"] for r in report["查核"]).items()))
     for r in report["查核"]:
         line(f"{r['ID']}　{r['查核項目']}｜{r['狀態']}",True)
-        for k in ("規範","版本","生效","條文","適用性說明","原因","改善與證據要求","官方來源"):
+        for k in ("規範","版本","生效","條文","適用性說明","原因","改善與證據要求","官方來源","證據程度","比較","比較來源"):
             line(f"{k}　{r[k] or '未指定／待核'}")
         for loc,quote in r["引文"]:
             line(f"{loc}　{quote}")

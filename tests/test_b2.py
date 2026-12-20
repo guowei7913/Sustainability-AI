@@ -59,3 +59,24 @@ def test_delisting_context_and_trace():
         assert "上市櫃" not in suggestions(build([("封面","本公司為上市公司。"),("附註",correction)]),evidence)
         assert evidence==[("封面","本公司為上市公司"),("附註",correction)]
     assert suggestions(build([("封面","本公司為上櫃公司。客戶已下市。")]))["上市櫃"][0]=="上櫃"
+
+
+def test_pdf_comparison_fields_and_comparison_table():
+    import io
+    import pypdfium2 as pdfium
+    from pathlib import Path
+    from sustainability.compliance import analyze
+    from sustainability.reports import pdf, snapshot
+    from sustainability.workbench import comparison
+    db = build([("第 1 頁", "報導期間為 2024 年 1 月 1 日至 2024 年 12 月 31 日，每年定期編製。")])
+    profile = {"所在地": "台灣", "上市櫃": "上市", "報告年度": "2024", "GRI": "自願採用", "版本比對日": "2025-08-01"}
+    findings = analyze(db, profile, "2025-08-01")
+    raw_pdf = pdf(snapshot(("示範.pdf", "永續報告書", [], []), profile, findings, [], {}))
+    doc = pdfium.PdfDocument(io.BytesIO(raw_pdf))
+    text = "\n".join(doc[i].get_textpage().get_text_range() for i in range(len(doc)))
+    assert all(marker in text for marker in ("證據程度", "比較", "比較來源"))
+    rows = {r["面向"]: r for r in comparison()}
+    assert "GHG Protocol Corporate Standard" in rows["排放分類"]["國際來源"]
+    assert "ISO 14064-1:2018｜官方 Abstract" in rows["排放分類"]["國際來源"]
+    assert "未核對授權條文" in rows["排放分類"]["國際"]
+    assert 'toolbarMode = "viewer"' in (Path(__file__).resolve().parents[1] / ".streamlit" / "config.toml").read_text(encoding="utf-8")

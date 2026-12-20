@@ -20,8 +20,27 @@ def comparison():
         ("查驗", "公告指定者需許可機構及合理保證", "GRI 2-5 要求揭露外部確信政策及做法", "ENV-09", "GRI-07"),
         ("生效時間", "盤查辦法本版 2025-12-19 生效", "GRI 2021 版適用於 2023 起發布的報告；ISSB 原版按 2024 起年度期間", "ENV-02", "S1-01"),
     ]
-    urls = {r.id:r.url for r in rules()}
-    return [{"面向":a,"台灣":b,"國際":c,"台灣來源":urls[d],"國際來源":urls[e]} for a,b,c,d,e in table]
+    catalog = {r.id:r for r in rules()}
+    def reference(key):
+        r=catalog[key]
+        timing = r.effective or "無統一法定生效日"
+        return f"{r.standard}｜{r.version}｜{r.article}｜對象：{r.condition}｜本版時點：{timing}（早期義務另核）\n{r.url}"
+    extras = {"適用對象": ("OTC-02","ENV-01"),"重大性":("S1-02",),"生效時間":("GRI-03",)}
+
+    records = []
+    for topic, local, foreign, left, right in table:
+        local_refs = [reference(left)]
+        intl_refs = [reference(right)]
+        for key in extras.get(topic,()):
+            (local_refs if key.startswith(("OTC","ENV")) else intl_refs).append(reference(key))
+        if topic=="適用對象":
+            intl_refs.append(reference("S1-02"))
+        if topic=="排放分類":
+            foreign="GHG Protocol 分列直接與能源間接排放。ISO 14064-1 的公開摘要涵蓋組織層級排放及移除；未核對授權條文或類別逐項對應。"
+            intl_refs=["GHG Protocol Corporate Standard｜2004 修訂版｜第4、9章｜採用者，無統一法定生效日\n"+catalog["GHG-01"].url,
+                       "ISO 14064-1:2018｜官方 Abstract｜組織層級｜2018-12 出版；無已核實統一強制時點\nhttps://www.iso.org/standard/66453.html"]
+        records.append({"面向":topic,"台灣":local,"國際":foreign,"台灣來源":"\n".join(local_refs),"國際來源":"\n".join(intl_refs)})
+    return records
 
 
 def inventory_page():
@@ -41,7 +60,7 @@ def inventory_page():
             if summaries:
                 st.write("揭露值小計核對")
                 st.dataframe(summaries)
-    st.caption("ISO 14064-1:2018 以組織排放及移除為範圍；類別 2 涵蓋輸入能源，運輸等間接排放需逐源對照 Scope 3。")
+    st.caption("ISO 14064-1:2018 以組織排放及移除為範圍；本工具僅引用官方摘要，未查核各分類條文。")
     st.link_button("ISO 公開摘要", "https://www.iso.org/standard/66453.html")
 
 

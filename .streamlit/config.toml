@@ -6,6 +6,7 @@ headless = true
 maxUploadSize = 24
 
 [client]
+toolbarMode = "viewer"
 showErrorDetails = "none"
 
 [theme]
