@@ -48,3 +48,9 @@ py -3.12 -m venv .venv
 從首頁載入台灣企業報告示範，在「永續分析」選取有核准引文的規則（例如 GRI 報導期間），展開 Gemini 面板預覽傳送內容。每次須輸入個人邀請碼、確認資格及同意外傳。模型對引文做語意分析並提出改善建議，各自附可回查的原文。模型文字需人工複核。上傳文件、電子郵件與使用者填寫的企業條件不進入示範封包。未快取的請求上限為每工作階段五次、每程序滾動 24 小時二十次；逾時設定八秒。程序重啟會重置程序額度。服務不可用時仍可使用原規則結果。
 
 匯入、分析及報告皆在本機工作階段處理；使用者輸入的係數來源是文字，不會自動開啟。每程序最多兩個下載／解析工作、兩個規則分析及一個報告匯出。匯出一次最多 500 筆排放明細；Excel 僅在專用核對欄寫入程式產生的差異公式。中文 PDF 使用隨附的 Noto Sans TC（SIL OFL 1.1，Regular 靜態字重）。目前未進行 Community Cloud 實機驗收。
+
+### Streamlit Community Cloud 部署說明
+
+1. 將乾淨的 `main` 分支推送至 GitHub 公開或授權儲存庫（`.gitignore` 已排除 `.venv/`、`private/`、`.streamlit/secrets.toml` 等私人或環境檔案）。
+2. 於 Streamlit Community Cloud 新增應用程式：選擇該儲存庫、`main` 分支、主程式 `app.py`，Python 版本選 `3.12`。
+3. 公開站預設採離線規則分析，無須設定任何金鑰即可運作。若要於受控受眾啟用受限 Gemini 示範，再於 Community Cloud 的 App settings → Secrets 依上方「Gemini 設定與隱私」加入 `GEMINI_TW_FREE_DEMO = "1"`、`GEMINI_API_KEY`、`GEMINI_MODEL` 與 `GEMINI_INVITE_HASHES`。
