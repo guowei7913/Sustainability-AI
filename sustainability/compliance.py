@@ -32,7 +32,7 @@ def rules():
             for group in groups for item in group["checks"]]
 
 
-def suggestions(db):
+def suggestions(db, identity_evidence=None):
     patterns = {"報告年度": r"(20\d{2})\s*(?:年(?:度)?永續報告|Environmental Sustainability Report)",
                 "盤查年度": r"盤查年度[：:\s]*(20\d{2})", "所在地": r"(?:總部|所在地)[：:\s]*(台灣|臺灣)",
                 "產業": r"產業別[：:\s]*(製造業|非製造業)", "上市櫃": r"^(?:本公司(?:目前(?:為|是)|現為|為|是)|本公司上市櫃狀態[：:])\s*(上市|上櫃)(?:公司)?[。.]?$",
@@ -45,6 +45,14 @@ def suggestions(db):
             conflicts.add("上市櫃")
         for sentence in re.split(r"[。！？\r\n]+", text):
             sentence = sentence.strip()
+            own = re.search(r"本公司|本集團|our company|we (?:are|were|have|ceased)",sentence,re.I)
+            listing = re.search(r"上[市櫃]|下[市櫃]|終止掛牌|(?:de)?listed|listing",sentence,re.I)
+            if listing and identity_evidence is not None:
+                identity_evidence.append((loc,sentence[:350]))
+            if listing and own and re.search(r"更正|終止|下市|下櫃|撤銷|不再|取消|已非|除牌|delisted|ceased|no longer|correction",sentence,re.I):
+                conflicts.add("上市櫃")
+            if listing and re.search(r"^(?:更正|correction)[:：]",sentence,re.I) and not re.search(r"供應商|客戶|子公司|supplier|customer",sentence,re.I):
+                conflicts.add("上市櫃")
             if re.search(r"並非|不是|不屬|曾經|以前|曾為|過去|未來|預計|假設|引用|供應商|客戶|子公司|他公司|表示|[「」『』“”]",sentence):
                 continue
             for field, pattern in patterns.items():

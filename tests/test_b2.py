@@ -50,3 +50,12 @@ def test_primary_and_independent_components():
     assert assess(report+appendix).primary=="混合型文件"
     for text in ("教材答案：排放源搭配活動數據，每題配分占總成績 15%。","Exam: activity data and emission factors account for 20% of the grade."):
         assert not assess([("段落 1",text)]).modes
+
+
+def test_delisting_context_and_trace():
+    from sustainability.compliance import suggestions
+    for correction in ("更正：本公司已終止上市","本公司去年已下市","Our company was delisted in March"):
+        evidence=[]
+        assert "上市櫃" not in suggestions(build([("封面","本公司為上市公司。"),("附註",correction)]),evidence)
+        assert evidence==[("封面","本公司為上市公司"),("附註",correction)]
+    assert suggestions(build([("封面","本公司為上櫃公司。客戶已下市。")]))["上市櫃"][0]=="上櫃"

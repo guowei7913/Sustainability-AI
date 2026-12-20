@@ -51,7 +51,11 @@ def analysis_page():
         st.info("請先匯入可辨識的永續或盤查文件。")
         return
     db = doc[-1]
-    hint = suggestions(db)
+    identity_evidence = []
+    hint = suggestions(db,identity_evidence)
+    if identity_evidence and "上市櫃" not in hint:
+        with st.expander("掛牌身分待確認：相關原文與位置"):
+            st.table([{"位置":loc,"原文":q} for loc,q in identity_evidence[:30]])
     confirmed = st.session_state.get("profile",{})
     if hint:
         with st.expander("查看企業條件線索與原文"):
