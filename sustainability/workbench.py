@@ -4,7 +4,7 @@ import streamlit as st
 
 from .compliance import analyze, rules, suggestions
 from .presentation import finding
-from .provider import MockProvider, assist
+from .provider import GeminiProvider, approved_refs
 from .inventory import audit, disclosed_subtotals
 
 
@@ -87,10 +87,38 @@ def analysis_page():
         st.dataframe([{k:v for k,v in r.items() if k in ("ID","規範","查核項目","狀態","原因")} for r in results])
         row = st.selectbox("查看原文及查核方法", results, format_func=lambda r:r["ID"]+" "+r["查核項目"])
         finding(row)
-        st.caption("使用離線規則。Mock 只示範候選引文選取，不連線至 Gemini。")
-        if st.button("示範引文驗證"):
-            answer = assist(MockProvider(), row, st.session_state.setdefault("ai", {}))
-            if isinstance(answer,tuple):
-                st.text(f"{answer[0]}　{answer[1]}")
-            else:
-                st.caption(answer)
+        st.caption("上方結果來自本機規則分析。")
+        if st.session_state.get("public_demo") and approved_refs(row):
+            semantic_panel(row)
+
+
+def semantic_panel(row):
+    try:
+        provider = GeminiProvider(st.secrets, authorized=True)
+    except FileNotFoundError:
+        provider = GeminiProvider(authorized=True)
+    if not (provider.enabled and provider.key and provider.invites):
+        return
+    with st.expander("受邀專業使用者：Gemini 語意分析"):
+        st.write("送出後 Google 可能保留輸入與輸出供產品改進或人工審閱。只傳送本項規則 ID、查核方法與下列公開教材引文。")
+        st.text(row["ID"] + "　" + row["改善與證據要求"])
+        for location, quote in approved_refs(row).values():
+            st.text(f"{location}　{quote}")
+        with st.form("gemini_" + st.session_state.doc_key + row["ID"], clear_on_submit=True):
+            invite = st.text_input("個人邀請碼", type="password")
+            eligible = st.checkbox("我已年滿十八歲，目前位於台灣，並以專業身分使用。")
+            consent = st.checkbox("我同意本次將上述規則與引文傳送至 Google Gemini。")
+            submit = st.form_submit_button("送出本次語意分析")
+        if submit:
+            try:
+                result = provider.review(row, st.session_state.setdefault("ai", {}), invite=invite,
+                                         eligible=eligible, consent=consent)
+            except ValueError as error:
+                st.info(str(error))
+                return
+            st.caption("Gemini 語意輔助，請核對原文。正式查核與排放數值仍採本機結果。")
+            for label, (message, refs) in zip(("語意分析", "改善建議"), result):
+                st.write(label)
+                st.text(message)
+                for location, quote in refs:
+                    st.text(f"{location}　{quote}")

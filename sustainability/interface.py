@@ -10,6 +10,7 @@ from openpyxl import load_workbook
 from .compliance import analyze
 from .inventory import CUSTOM, audit, disclosed_subtotals
 from .presentation import fields, finding
+from .provider import PUBLIC_DEMO
 from .reports import LIMITATION, export, snapshot
 from .screening import assess
 from .search import build
@@ -19,18 +20,23 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
 
 def reset():
+    ai_calls = st.session_state.get("ai", {}).get("calls", 0)
     for key in ("document", "reg_index"):
         item = st.session_state.get(key)
         if item is not None:
             (item[-1] if key=="document" else item).close()
     st.session_state.clear()
+    if ai_calls:
+        st.session_state.ai = {"calls": ai_calls}
 
 
 def clear_document():
     previous = st.session_state.pop("document", None)
     if previous:
         previous[-1].close()
-    for key in ("profile", "ai","assessment","confirmed_type"):
+    if "ai" in st.session_state:
+        st.session_state.ai = {"calls": st.session_state.ai.get("calls", 0)}
+    for key in ("profile","assessment","confirmed_type","public_demo"):
         st.session_state.pop(key,None)
     st.session_state.doc_key = uuid4().hex
 
@@ -48,9 +54,9 @@ def demo():
     st.caption("以下為自製教學資料。載入後執行本機規則與 Python 計算，會取代本工作階段的文件。")
     if st.button("載入台灣企業報告示範"):
         replace_document({"source":"教學案例｜青禾製造（虛構企業）","warnings":[], "rows":[
-            ("第 1 頁","青禾製造股份有限公司 2024 年永續報告書。重大主題涵蓋廢棄物，本年度回收率提升 12%。"),
-            ("第 2 頁","報導期間。本報告書期間為 2024 年 1 月 1 日至 2024 年 12 月 31 日，每年定期編製報告。"),
+            *PUBLIC_DEMO,
             ("第 3 頁","本公司永續報告諮詢信箱：report@example.org")]})
+        st.session_state.public_demo = True
         st.session_state.profile = {"所在地":"台灣","上市櫃":"上市","報告年度":"2024","產業":"製造業",
                                    "GRI":"自願採用","版本比對日":"2025-08-01"}
         st.success("已載入教學條件，可開啟分析結果。")

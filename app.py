@@ -120,7 +120,7 @@ elif page == "操作說明":
     st.write("首頁匯入或載入案例 → 確認分析條件或驗算清冊 → 開啟分析結果下載報告。")
     st.subheader("資料與隱私")
     st.write("上傳內容在本次工作階段處理。重新開始會清除本次索引、企業條件及分析狀態。公開網址及官方來源檢查會對指定站點提出請求。")
-    st.write("目前使用 Python 規則及本機 Mock，不傳送文件給外部 AI。未來啟用外部模型須另取得明確同意。")
+    st.write("公開分析使用本機規則。管理者啟用受限示範後，受邀使用者可逐次同意將指定公開教材引文傳送至 Gemini。上傳文件僅供本機分析。")
     st.subheader("來源與限制")
     st.write("法規更新頁提供官方連結與版本。單檔最多 24 MiB、PDF 最多 500 頁，解析限時 30 秒。未支援 OCR 或完整 ISO 逐條查核。")
     st.link_button("EPA 2024 排放係數及 GWP","https://www.epa.gov/system/files/documents/2024-02/ghg-emission-factors-hub-2024.pdf")
