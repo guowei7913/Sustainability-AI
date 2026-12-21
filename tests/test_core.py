@@ -127,7 +127,7 @@ def test_provider_network_errors_are_local_fallback(monkeypatch):
 
 def test_file_to_workbench():
     from streamlit.testing.v1 import AppTest
-    app=AppTest.from_file(Path("app.py").resolve(),default_timeout=15).run()
+    app=AppTest.from_file(Path("tests/fixtures/workbench_app.py").resolve(),default_timeout=15).run()
     app.session_state["document"]=("教學清冊","碳盤查清冊",{},[],template_index())
     app.radio[0].set_value("碳盤查").run()
     assert not app.exception

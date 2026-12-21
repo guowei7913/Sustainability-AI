@@ -16,12 +16,12 @@ LIMITATION = "本報告供教學及初審使用。證據不足需回查原件；
 _slots = BoundedSemaphore(1)
 
 
-def snapshot(document, profile, findings, carbon, totals):
+def snapshot(document, profile, findings, carbon, totals, consolidated=()):
     if len(carbon) > 500:
         raise ValueError("請將清冊分為每份不超過 500 列再匯出")
     return {"文件": document[0], "分類": document[1], "日期": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "規則集": "V0.4-A", "分析方式":"本機規則與 Python 驗算", "企業條件": profile, "解析提示":document[3], "查核": findings,
-            "排放": carbon, "小計": totals}
+            "規則集": "V0.4-B2", "分析方式":dict(consolidated).get("分析方式","本機規則與 Python 驗算"), "企業條件": profile, "解析提示":document[3], "查核": findings,
+            "排放": carbon, "小計": totals, "整合分析": list(consolidated)}
 
 
 def clean(value):
@@ -53,6 +53,18 @@ def sheets(report):
     table("摘要", ["欄位","值"], [(k,report[k]) for k in ("文件","分類","日期","規則集","分析方式")] +
           list(report["企業條件"].items()) + [("解析提示","、".join(report["解析提示"])),("限制",LIMITATION)])
     fields = ("ID","規範","版本","生效","條文","查核項目","狀態","適用性說明","原因","改善與證據要求","官方來源","證據程度","比較","比較來源")
+    if report.get("整合分析"):
+        table("整合分析", ["欄位","值"], report["整合分析"])
+        fields += ("義務性質","來源核對日")
+    if report.get("圖像"):
+        from openpyxl.drawing.image import Image
+        ws = table("原頁圖像",["觀察","原頁","圖像"],[(t,p,"") for t,p,_ in report["圖像"]])
+        for row, (_,_,jpeg) in enumerate(report["圖像"],2):
+            image = Image(BytesIO(jpeg))
+            ratio = min(1,580/image.width,360/image.height)
+            image.width, image.height = int(image.width*ratio), int(image.height*ratio)
+            ws.row_dimensions[row].height = max(48,image.height*.75+5)
+            ws.add_image(image, f"C{row}")
     table("查核結果",fields,([f[k] for k in fields] for f in report["查核"]))
     table("引文",["ID","位置","原文"],((f["ID"],loc,q) for f in report["查核"] for loc,q in f["引文"]))
     fields = list(dict.fromkeys(k for row in report["排放"] for k in row)) or ["位置","狀態"]
@@ -95,6 +107,15 @@ def pdf(report):
             markup = markup.replace(symbol, f"<sub>{digit}</sub>")
         story.append(Paragraph(markup,style))
     line("Sustainability AI｜永續與碳管理分析報告",True)
+    for label,value in report.get("整合分析", ()):
+        line(label,True)
+        line(value)
+    for title,page,jpeg in report.get("圖像", ()):
+        from reportlab.platypus import Image
+        line(title+"｜"+page+" 原頁圖像",True)
+        image = Image(BytesIO(jpeg))
+        image._restrictSize(doc.width, 340)
+        story.append(image)
     for k in ("文件","分類","日期","規則集","分析方式"):
         line(f"{k}　{report[k]}")
     line("企業條件與資料限制",True)
@@ -114,6 +135,8 @@ def pdf(report):
             line(f"{k}　{r[k] or '未指定／待核'}")
         for loc,quote in r["引文"]:
             line(f"{loc}　{quote}")
+        if "來源核對日" in r:
+            line(f"{r['義務性質']}　來源核對：{r['來源核對日']}")
     line("碳盤查驗算",True)
     if not report["排放"]:
         line("沒有可供驗算的原始活動量或可核對的小計。")

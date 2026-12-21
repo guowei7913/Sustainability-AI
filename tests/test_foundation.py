@@ -44,7 +44,7 @@ def test_fts():
 
 
 def test_workbench():
-    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "tests/fixtures/workbench_app.py")).run()
     app.text_area[0].set_value("活動數據搭配排放係數")
     next(b for b in app.button if b.label=="辨識片段").click().run()
     assert any("碳盤查文件候選" in item.value for item in app.markdown)

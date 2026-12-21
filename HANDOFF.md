@@ -1,24 +1,28 @@
+# 本機交付狀態
+
+最新範圍為上傳、自動分析、文件品質評分與改善建議。公開儲存庫目標為 guowei7913/Sustainability-AI；最新指令暫停推送與部署。取回交付提交可執行 git log -1。接續請先核對目前提交，不必重跑已通過的既有驗收。
+
+變更集中於 app.py、automatic.py、assessment.py、reports.py、OCR、操作規格及對應測試。完整先前版本回歸為 137 項通過；本次評分相關 27 項通過，含兩套量表的 75 分、70 分、引用錯誤及覆蓋不足保留總分。上一階段有真實免費 Gemini 驗證；新版評分只以模擬模型驗證，尚無實際免費模型評分效度數據。實際上線前仍需針對授權公開節錄比對真人評定，確認免費額度、受眾及地區，並檢查推送歷史與敏感資料，再於 Community Cloud 使用 main、app.py、Python 3.12 與伺服器 Secrets 部署。未啟用帳務。
+
+本版另以本機 Chrome 實際上傳清冊，驗證離線分析、五類缺證保留總分及下載的 Excel 內容一致。
+
+以下保留之前交接內容以供追溯，以本段與 README 的目前操作方式為準。
+
 # Sustainability-AI 交接文件（HANDOFF）
 
-- 更新時間：2026-12-20
+- 更新時間：2026-12-21
 - 分支：`main`（尚未設定 GitHub remote，未推送或公開部署）
 - 測試環境：Windows 11、`.venv` Python 3.12.14、Streamlit 1.68.0、pytest 9.2.0
 
-## 輕量本機語意模型實測結論（Deployment Feasibility）
+## 最新實測進度：真實 Gemini 免費層語意分析驗證
 
-在獨立暫存環境實測 `fastembed` ONNX 多語嵌入模型（CPU 推論）：
-1. `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`（Apache-2.0、磁碟約 `0.22 GB`）：單純載入與推論峰值記憶體 **`611.5–637.2 MB` RSS**，冷啟動下載加載入 `29.39s`，CPU 編碼 10 段約 `0.191s`，基準測試 Top-1 `3/6`、Top-3 `6/6`。
-2. `minishlab/potion-multilingual-128M`（MIT、磁碟約 `0.512 GB`）：峰值記憶體 **`1,084.7 MB` RSS**，基準測試 Top-1 `2/6`、Top-3 `5/6`。
-3. `intfloat/multilingual-e5-small`（MIT、約 118M 參數）：FP32 ONNX 約 `846 MB`，與 MiniLM-L12-v2 同級記憶體需求。
-- **可行性判斷**：Streamlit Community Cloud 免費層容器記憶體上限約 `1 GB`，疊加 Streamlit、PDF/Excel 解析與多使用者工作階段後，常駐載入上述 ONNX 模型有 OOM 風險，因此**不強制加入 `requirements.txt`**；改於 `sustainability/search.py` 採用「Layer 1 零記憶體開銷混合檢索（FTS5＋雙語永續／碳排概念擴展＋否定／他社／歷史／干擾語境旗標）＋ Layer 2 可選本機 ONNX 重排（`SEMANTIC_LOCAL_MODEL=1` 且已安裝 `fastembed` 時自動啟用）」。
-
-## 本次升級交付
-
-1. **`sustainability/search.py`**：新增 `hybrid_search` 與 `context_flags`。基準測試對比原 FTS5（Top-1 `0/5`），Layer 1 混合檢索達 **Top-1 `4/5`、Top-3 `5/5`**，無關查詢正確回傳空清單。
-2. **`sustainability/provider.py` 與 `sustainability/workbench.py`**：新增 `upload_refs` 與 `GEMINI_ALLOW_UPLOADS="1"` 支援，解除僅限 `PUBLIC_DEMO` 的限制；上傳文件須額外勾選「不含機密、未公開或個人資料」方可使用 Gemini 免費層短引文語意分析。`永續分析` 缺引文項目新增「以本機混合語意檢索尋找相關段落」折疊區。
-3. **`app.py`**：首頁「搜尋原文」新增「語意與跨語延伸檢索（本機混合檢索）」；以繁中「範疇二外購電力市場法排放」查詢上傳之 Microsoft 英文資料表 PDF，精確比對 `0` 筆時，混合檢索 Top-1 正確命中第 3 頁 `Table 1A (Scope 2 Location-based / Market-based)`。
+1. **憑證與資安確認**：`.streamlit/secrets.toml` 已由 `.gitignore` 第 8 行（`**/secrets.*`）排除且未納入 Git 追蹤；本機設定包含 `GEMINI_API_KEY`、`GEMINI_MODEL`（`gemini-3.5-flash-lite`）、`GEMINI_TW_FREE_DEMO` 與 `GEMINI_ALLOW_UPLOADS`（無 `GEMINI_INVITE_HASHES`）。
+2. **真實公開企業報告實測（`GeminiProvider.review(..., allow_uploaded=True, non_confidential=True)`）**：
+   - **中文公開報告（恒大 2024，`GRI-03`）**：模型正確結合第 67 頁 GRI 索引與第 4 頁報導期間敘述（`2024-01-01` 至 `2024-12-31`、`2025 年 8 月` 發行），並指出無法從文字驗證未來 2026-08 發布是否如期執行；提出載明完整年月日與追蹤機制的建議，引文 ID 全數通過白名單核對。
+   - **英文公開報告（Microsoft 2024，`GHG-02`）**：模型正確排除第 43 頁包裝回收率干擾片段，僅引用第 11 頁，精準指出「引文僅提及 2020 基準年排放變動與減量驅動因素，未揭露組織結構變化或基準年重算政策細節」，並提出具體繁體中文改善建議。
+3. **本機瀏覽器 UI 實測限制**：先前已完成上傳與混合檢索瀏覽器驗收；本次欲透過瀏覽器代理實測 `.streamlit/secrets.toml` 啟用後之上傳文件 Gemini 面板時，瀏覽器代理因 `flash` 模型配額耗盡（429）未能啟動，故改以後端 `GeminiProvider` 直接實測完成驗證。
 
 ## 尚未執行／需人工或授權事項
 
-1. **真實 Gemini 免費層線上實測**：本機未設定 `GEMINI_API_KEY`，未進行真實外部 API 呼叫。
-2. **GitHub 推送與 Streamlit Community Cloud 公開部署**：須由使用者提供儲存庫並授權後執行。
+1. **GitHub 推送與 Streamlit Community Cloud 公開部署**：須由使用者提供遠端儲存庫並明確授權後執行。
+2. **公開部署後實機檢查**：於 Streamlit Community Cloud 設定 Secrets（若欲開放免費層示範）並實測公開網址。

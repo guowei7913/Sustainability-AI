@@ -84,7 +84,7 @@ def test_global_budget(monkeypatch):
 
 
 def test_demo_export_and_clear():
-    app=AppTest.from_file(Path("app.py").resolve(),default_timeout=20).run()
+    app=AppTest.from_file(Path("tests/fixtures/workbench_app.py").resolve(),default_timeout=20).run()
     next(b for b in app.button if b.label=="載入台灣企業報告示範").click().run()
     assert app.session_state["document"][1]=="永續報告書"
     app.radio[0].set_value("分析結果").run()

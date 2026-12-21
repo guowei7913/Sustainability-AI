@@ -11,7 +11,7 @@ import pypdfium2 as pdfium
 from .public_web import LIMIT
 
 
-def extract(data, mime=""):
+def extract(data, mime="", coverage=None):
     if len(data) > LIMIT:
         raise ValueError("文件超過 24 MiB")
     rows, warnings = [], []
@@ -30,13 +30,27 @@ def extract(data, mime=""):
         pdf = pdfium.PdfDocument(data)
         if len(pdf) > 500:
             raise ValueError("超過 500 頁")
+        from .ocr import recover
+        groups = {"文字層": [], "OCR": [], "空白": [], "未辨識": []}
+        attempts = 0
         for i, page in enumerate(pdf, 1):
-            text = page.get_textpage().get_text_bounded()
-            if len(re.findall(r"[^\W_]", text)) < 5:
-                warnings.append(f"第 {i} 頁可擷取文字不足，請核對原頁或文字層")
-            else:
-                add(f"第 {i} 頁", text)
+            layer = page.get_textpage()
+            text = layer.get_text_bounded()
+            layer.close()
+            kind = "文字層"
+            if len(re.findall(r"[^\W_]", text)) < 5 or text.count("�") > len(text) * 0.05:
+                text, kind = recover(page, attempts < 8)
+                if kind != "空白":
+                    attempts += 1
+            groups[kind].append(i)
+            add(f"第 {i} 頁", text)
             page.close()
+        if coverage is not None:
+            coverage.update(groups)
+        if groups["未辨識"]:
+            warnings.append("文字與 OCR 尚未辨識的頁次：" + "、".join(map(str,groups["未辨識"])) + "。這些頁面的揭露情形未知。")
+        if groups["OCR"]:
+            warnings.append("部分文字由 OCR 擷取，可能有字形、欄位順序或數字辨識誤差。")
         pdf.close()
     elif data.startswith(b"PK"):
         with ZipFile(BytesIO(data)) as z:
@@ -74,6 +88,6 @@ def extract(data, mime=""):
             add(f"網頁片段 {i}", line)
     else:
         raise ValueError("不支援此內容格式")
-    if not rows:
+    if not rows and not (coverage and coverage.get("未辨識")):
         raise ValueError("沒有可可靠擷取的文字，請提供文字版或先進行 OCR")
     return rows, warnings

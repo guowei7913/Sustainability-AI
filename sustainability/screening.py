@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 
 STORY = re.compile(r"從前|很久以前|童話|寓言|故事中|神話|once upon a time|fairy tale|in (?:a|the) story|fictional tale", re.I)
-SUST = r"永續報告(?:書)?|sustainability\s+report"
+SUST = r"永續報告(?:書)?|sustainability\s+report|environmental\s+progress\s+report"
 GHG = r"(?:組織型?)?(?:溫室氣體|碳)盤查報告(?:書)?|(?:greenhouse gas|ghg) inventory report"
 BOUND = r"組織邊界|盤查邊界|organizational boundary|operational control"
 QUANTITY = r"\d[\d,.]*\s*(?:公噸|公斤|tCO|kgCO|kWh|metric ton)"

@@ -30,7 +30,7 @@ def test_ambiguous_evidence_and_source_hold():
 
 
 def test_teacher_flow_replacement_failure_and_recovery():
-    app=AppTest.from_file(Path("app.py").resolve(),default_timeout=20).run()
+    app=AppTest.from_file(Path("tests/fixtures/workbench_app.py").resolve(),default_timeout=20).run()
     def click(label):
         next(b for b in app.button if b.label==label).click().run()
         assert not app.exception

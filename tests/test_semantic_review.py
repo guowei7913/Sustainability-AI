@@ -113,7 +113,7 @@ def test_demo_workbench_requires_explicit_submission(demo, monkeypatch):
     monkeypatch.setenv("GEMINI_TW_FREE_DEMO", "1")
     monkeypatch.setenv("GEMINI_INVITE_HASHES", model.invites[0])
     with patch.object(provider, "build_opener") as transport:
-        app = AppTest.from_file(Path("app.py").resolve(), default_timeout=15).run()
+        app = AppTest.from_file(Path("tests/fixtures/workbench_app.py").resolve(), default_timeout=15).run()
         next(b for b in app.button if b.label == "載入台灣企業報告示範").click().run()
         app.radio[0].set_value("永續分析").run()
         selector = next(s for s in app.selectbox if s.label == "查看原文及查核方法")

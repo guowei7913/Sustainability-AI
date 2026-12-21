@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import base64
 from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -72,23 +73,30 @@ class GeminiProvider:
     def select(self, packet):
         return self._request(packet, "只選取相關引文。回傳 JSON id 與整數 citation，無相關引文回 -1。", 128)
 
-    def _request(self, packet, instruction, output_limit):
+    def _request(self, packet, instruction, output_limit, *, input_limit=2000, response_limit=16384, pdf=None, schema=None):
         if not self.key or not self.authorized:
             raise ValueError("未授權或無金鑰，使用離線規則")
-        if not re.fullmatch(r"gemini-[a-z0-9.-]{1,55}", self.model) or len(json.dumps(packet, ensure_ascii=False)) > 2000:
+        if not re.fullmatch(r"gemini-[a-z0-9.-]{1,55}", self.model) or len(json.dumps(packet, ensure_ascii=False)) > input_limit:
             raise ValueError("模型設定或輸入長度超出限制")
         reserve_call()
         body = {"systemInstruction": {"parts": [{"text": instruction}]},
                 "contents": [{"parts": [{"text": json.dumps(packet, ensure_ascii=False)}]}],
                 "generationConfig": {"responseMimeType": "application/json", "temperature": 0,
                                      "maxOutputTokens": output_limit}}
+        if pdf is not None:
+            if not pdf.startswith(b"%PDF-") or len(pdf) > 24 * 1024**2:
+                raise ValueError("原始 PDF 超過分析範圍")
+            body["contents"][0]["parts"].append({"inlineData": {
+                "mimeType": "application/pdf", "data": base64.b64encode(pdf).decode("ascii")}})
+        if schema:
+            body["generationConfig"]["responseSchema"] = schema
         req = Request(f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
                       data=json.dumps(body).encode(), headers={"Content-Type": "application/json",
                                                               "x-goog-api-key": self.key})
         try:
-            with build_opener(NoRedirect()).open(req, timeout=8) as response:
-                raw = response.read(16385)
-            if len(raw) > 16384:
+            with build_opener(NoRedirect()).open(req, timeout=60 if input_limit > 2000 else 8) as response:
+                raw = response.read(response_limit + 1)
+            if len(raw) > response_limit:
                 raise ValueError
             candidate = json.loads(raw)["candidates"][0]
             if candidate["finishReason"] != "STOP":
@@ -97,7 +105,7 @@ class GeminiProvider:
         except HTTPError as error:
             if error.code == 429:
                 raise ValueError("服務額度已滿，使用離線規則") from None
-            raise ValueError("服務不可用，使用離線規則") from None
+            raise ValueError(f"模型服務未能完成請求（HTTP {error.code}），使用離線規則") from None
         except (OSError, URLError, KeyError, IndexError, ValueError, TypeError):
             raise ValueError("服務不可用或額度已滿，使用離線規則") from None
 

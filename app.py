@@ -1,165 +1,156 @@
+"""企業永續與碳管理分析平台。"""
 import streamlit as st
-from sustainability.interface import demo, reset, clear_document, replace_document, results_page, extended_template
-from sustainability.presentation import fields
-from sustainability.workbench import analysis_page, inventory_page, comparison
-from sustainability.compliance import source_impact
-from sustainability.catalog import sources, check
+import base64
+
+from sustainability.assessment import rubric_for, calculate
+from sustainability.automatic import consolidated, evaluate, semantic
+from sustainability.provider import GeminiProvider
+from sustainability.reports import export, snapshot
 from sustainability.worker import run
-from sustainability.screening import screen
-from sustainability.search import build, hybrid_search, search
 
-from sustainability.classification import classify
+st.set_page_config(page_title="Sustainability AI｜企業永續與碳管理分析平台", layout="centered")
+st.markdown("""<style>
+.stApp {background:linear-gradient(155deg,#edf5ee 0%,#fff 36rem)}
+.block-container {max-width:58rem;padding-top:3.2rem}
+h1,h2,h3 {color:#164c3f;letter-spacing:-.025em}
+[data-testid="stFileUploaderDropzone"] {background:#fff;border:1px dashed #648e74;border-radius:1rem}
+@media(max-width:600px){.block-container{padding:1.4rem 1rem} h1{font-size:2.4rem}}
+</style>""", unsafe_allow_html=True)
+st.title("Sustainability AI")
+st.caption("企業永續與碳管理分析平台")
+try:
+    provider = GeminiProvider(st.secrets, authorized=True)
+except FileNotFoundError:
+    provider = GeminiProvider(authorized=True)
 
-st.set_page_config(page_title="Sustainability AI｜企業永續與碳管理分析平台", layout="wide")
-sections = {
-    "首頁":"匯入文件、檢索原文，或選用課堂示範。",
-    "永續分析":"確認企業條件後，逐項檢視規範及文件證據。",
-    "碳盤查":"依活動量、地區及年度驗算排放，分開呈現未驗證係數。",
-    "規範比較":"依同一主題對照台灣與國際規範。",
-    "法規更新":"檢索官方來源與已驗證基準，按需檢查來源異動。",
-    "分析結果":"檢視查核分布、排放明細及可下載報告。",
-    "操作說明":"了解資料處理方式、支援格式與系統限制。",
-}
-st.sidebar.title("Sustainability AI")
-st.sidebar.caption("企業永續與碳管理分析平台")
-page = st.sidebar.radio("工作台", list(sections))
-st.title(page)
-st.caption(sections[page])
-if page == "首頁":
-    st.header("企業永續與碳管理分析平台")
-    left,right = st.columns(2)
-    with left.container(border=True):
-        st.subheader("永續報告書查核")
-        st.write("上傳報告後確認企業條件，依適用條文查看證據與建議。")
-    with right.container(border=True):
-        st.subheader("溫室氣體盤查")
-        st.write("匯入清冊，核對活動量、係數、範疇與原報排放量。")
-    with st.expander("從示範案例開始"):
-        demo()
-    st.subheader("文字片段初篩")
-    st.write("貼上繁體中文摘錄，依關鍵詞組合辨識文件類別。結果僅供初篩。")
-    excerpt = st.text_area("文件摘錄", max_chars=10000, height=160)
-    if st.button("辨識片段", type="primary"):
-        result = classify(excerpt)
-        st.write(result.label)
-        if result.evidence:
-            st.caption("命中詞：" + "、".join(result.evidence))
-
-
-    st.subheader("文件匯入與搜尋")
-    upload = st.file_uploader("選擇文件（最多 24 MiB）", type=["pdf", "xlsx", "docx"], max_upload_size=24)
-    url = st.text_input("或輸入公開網址")
-    if st.button("解析並建立索引"):
-        clear_document()
+if "result" not in st.session_state:
+    st.header("分析永續報告與碳盤查文件")
+    st.write("上傳報告後，查看揭露缺漏、改善建議，以及可以回查的文件原文與規範。")
+    upload = st.file_uploader("上傳 PDF、Word 或 Excel，最多 24 MiB",
+                              type=["pdf","docx","xlsx"], max_upload_size=24)
+    with st.expander("改用公開網址"):
+        url = st.text_input("文件網址", placeholder="https://")
+    available = bool(provider.key and provider.enabled and provider.allow_uploads)
+    consent, invite = False, ""
+    if available:
+        consent = st.checkbox("我年滿 18 歲、目前在台灣以專業身分使用；文件公開且不含個資或機密。我同意按評分類別抽取公開且不含敏感資料的文字節錄，傳送至 Google Gemini。免費服務可能留存資料供產品改善或人工審閱。")
+        if consent and provider.invites:
+            invite = st.text_input("受邀使用者的邀請碼",type="password")
+    st.caption("未同意外傳或服務不可用時，提供本機規則初審。AI 僅接收節錄；原檔留在本機工作階段。")
+    if st.button("開始 AI 分析", type="primary", disabled=not (upload or url.strip())):
         try:
-            if bool(upload) == bool(url):
-                raise ValueError("請選擇一個檔案或一個網址")
-            with st.spinner("正在擷取原文、分類並建立索引"):
-                doc = run("file", upload.name, upload.getvalue()) if upload else run("url", url)
-                replace_document(doc)
-        except (ValueError, OSError) as err:
-            message = str(err)
-            actions = [("OCR","沒有可擷取的文字，請先 OCR 再匯入。"),
-                       ("超過","文件超過處理限制，請縮小檔案或分批上傳。"),
-                       ("拒絕","此網址或轉址遭阻擋，請改用可公開存取的官方原件。"),
-                       ("稍後","目前解析工作已滿，請稍後重試。"),
-                       ("格式","內容格式無法解析，請重新存成 PDF、DOCX 或 XLSX。")]
-            st.error(next((tip for token,tip in actions if token in message),
-                          "匯入未完成。請確認來源可公開讀取，或下載原件後改用檔案匯入。"))
-            if bool(upload) == bool(url):
-                st.info("請只選一個檔案或只填一個公開網址，再按解析。")
-            st.caption("已清除前份文件及其分析結果。")
-    if "document" in st.session_state:
-        source, label, evidence, warnings, db = st.session_state.document
-        st.text(source)
-        assessment = st.session_state.assessment
-        st.write("主要文件類型",assessment.primary)
-        st.write("另含資料","、".join(assessment.categories) or "未辨識到其他類別")
-        st.write("可用分析","、".join(assessment.modes) or "待確認，暫停分析")
-        st.caption(assessment.uncertainty)
-        if assessment.choices:
-            options = ["尚未確認",*assessment.choices]
-            choice = st.selectbox("人工確認文件類型",options,index=options.index(st.session_state.get("confirmed_type") or "尚未確認"),key="choice_"+st.session_state.doc_key)
-            confirmed = None if choice=="尚未確認" else choice
-            st.session_state.confirmed_type = confirmed
-            st.session_state.document = (source,confirmed or assessment.primary,evidence,warnings,db)
-        with st.expander("分類依據及擷取限制"):
-            if evidence:
-                st.table([{"判讀依據":kind,"來源位置":loc,"原文":q} for kind,items in evidence.items() for loc,q in items])
-            for warning in warnings:
-                st.warning(warning)
-        if warnings:
-            st.caption("部分頁面文字量不足，請人工查看原頁。不能據此判定缺漏揭露或必須 OCR。")
-        phrase = st.text_input("搜尋原文", max_chars=120)
-        if phrase:
-            hits = search(db, phrase)
-            st.caption(f"精確比對：顯示 {len(hits)} 處，最多 20 處")
-            for loc, body in hits:
-                st.text(loc)
-                st.text(body)
-            with st.expander("語意與跨語延伸檢索（本機混合檢索）"):
-                sem_hits = hybrid_search(db, phrase, limit=8)
-                if sem_hits:
-                    for item in sem_hits:
-                        flag_note = f"｜提示：{'、'.join(item['flags'])}" if item["flags"] else ""
-                        st.text(f"{item['location']}（{item['method']}，分數 {item['score']}）{flag_note}")
-                        st.text(item["body"])
-                else:
-                    st.caption("未檢索到語意相近段落。")
-elif page == "永續分析":
-    try:
-        analysis_page()
-    except ValueError:
-        st.warning("分析暫時無法完成，請核對條件或稍後重試。")
-elif page == "碳盤查":
-    inventory_page()
-    with st.expander("燃料與自訂係數填寫說明"):
-        st.write("美國 2024 固定燃燒使用 EPA 表 1，可分別核對三種氣體。自訂係數需另填來源與適用條件。")
-        st.download_button("下載進階清冊範本",extended_template(),"Sustainability-AI-template.xlsx")
-elif page == "規範比較":
-    st.dataframe(comparison(),hide_index=True)
-    st.info("教學案例：公告指定查驗者須核對查驗機構及保證等級；GRI 2-5 則查核組織對外部確信的政策與做法。")
-elif page == "分析結果":
-    try:
-        results_page()
-    except Exception:
-        st.warning("分析或匯出未完成，請核對清冊格式與資料量，或稍後重試。")
-elif page == "操作說明":
-    st.subheader("使用流程")
-    st.write("首頁匯入或載入案例 → 確認分析條件或驗算清冊 → 開啟分析結果下載報告。")
-    st.subheader("資料與隱私")
-    st.write("上傳內容在本次工作階段處理。重新開始會清除本次索引、企業條件及分析狀態。公開網址及官方來源檢查會對指定站點提出請求。")
-    st.write("公開分析使用本機規則。管理者啟用受限示範後，受邀使用者可逐次同意將指定公開教材引文傳送至 Gemini。上傳文件僅供本機分析。")
-    st.subheader("來源與限制")
-    st.write("法規更新頁提供官方連結與版本。單檔最多 24 MiB、PDF 最多 500 頁，解析限時 30 秒。未支援 OCR 或完整 ISO 逐條查核。")
-    st.link_button("EPA 2024 排放係數及 GWP","https://www.epa.gov/system/files/documents/2024-02/ghg-emission-factors-hub-2024.pdf")
-elif page == "法規更新":
-    records = sources()
-    if "reg_index" not in st.session_state:
-        st.session_state.reg_index = build([(r["url"], " ".join([r["title"], r["section"], r["evidence"], *r["checks"]])) for r in records])
-    query = st.text_input("搜尋規範或查核項目", max_chars=120)
-    if query:
-        st.table(search(st.session_state.reg_index, query))
-    record = st.selectbox("官方來源", records, format_func=lambda r: r["publisher"] + "｜" + r["title"])
-    fields({"發布機構":record["publisher"],"規範":record["title"],"版本":record["version"],"條文":record["section"],
-            "適用對象":record["audience"],"來源證據":record["evidence"],"核對狀態":record["status"]})
-    st.link_button("查閱官方來源",record["url"])
-    st.caption("來源檢查只比對網頁內容；正式規則須經人工核准。")
-    if record["url"] in st.session_state.get("pending",set()):
-        ids,_ = source_impact(record,{}, "待確認")
-        st.warning("前次來源檢查待確認。影響項目：" + ("、".join(ids) or "目前沒有正式查核項目"))
-    if st.button("檢查來源變更"):
-        item, status = check(record, st.session_state.setdefault("observations", {}))
-        st.write(status)
-        if item:
-            with st.expander("技術資訊：最近成功時間與 SHA-256"):
-                fields({"成功時間":item.get("checked"),"目前雜湊":item.get("hash"),"上次雜湊":item.get("previous")})
-        affected, uncertain = source_impact(record, item, status)
-        pending = st.session_state.setdefault("pending", set())
-        if uncertain:
-            pending.add(record["url"])
-            st.warning("來源無法確認或內容異動；條文是否修正仍待核實。受影響：" + "、".join(affected))
-        else:
-            pending.discard(record["url"])
+            with st.status("正在讀取文件", expanded=True) as progress:
+                raw = upload.getvalue() if upload else None
+                doc = run("file", upload.name, raw) if upload else run("url",url.strip())
+                progress.write("已讀取文件，正在辨識報告、比對適用規範與驗算排放資料。")
+                result = evaluate(doc)
+                result.update(ai=None, ai_note="本次為本機規則分析。")
+                if consent:
+                    progress.write("正在分析文件語意與揭露內容，並核對模型引用的原文。")
+                    try:
+                        result["ai"] = semantic(provider,doc["rows"],result["findings"],consent=True,invite=invite,
+                                                kind=result["document"][1], unreadable=doc.get("coverage",{}).get("未辨識",[]),
+                                                state=st.session_state.setdefault("budget",{}))
+                        result["ai_note"] = "Gemini 語意分析與本機規則初審。"
+                        if result["document"][1] == "資訊不足或無法判定":
+                            name, _, evidence, warnings = result["document"]
+                            result["document"] = (name,result["ai"]["type"],evidence,warnings)
+                    except ValueError as err:
+                        result["ai_note"] = str(err)
+                result["lines"] = consolidated(result)
+                rubric = rubric_for(result["document"][1])
+                rating = (result["ai"] or {}).get("rating") or calculate(rubric,[],{}, {c[0]:[] for c in rubric})
+                result["rating"] = rating
+                result["lines"].append(("文件品質總分",str(rating["total"]) if rating["total"] is not None else "證據不足，暫不評分"))
+                result["lines"].extend((c, str(v) if v is not None else "證據不足") for c,v in rating["categories"].items())
+                result["lines"].append(("評分涵蓋",f"{rating['covered']}／{rating['expected']} 項可核對"))
+                for criterion,(grade,loc,q,why) in rating["details"].items():
+                    result["lines"].append((criterion,f"{grade}/2　{loc}　{q}　{why}"))
+                st.session_state.result = result
+                progress.update(label="已整理本次分析結果",state="complete")
+            st.rerun()
+        except (ValueError,OSError) as err:
+            st.error(str(err) if isinstance(err,ValueError) else "文件讀取失敗，請確認格式後重試。")
+    st.stop()
 
-st.sidebar.button("清除資料並重新開始",on_click=reset)
+r = st.session_state.result
+st.header("文件品質評估")
+rating = r["rating"]
+st.metric("整體評分", f"{rating['total']} / 100" if rating["total"] is not None else "暫不評分")
+st.caption(f"可核對 {rating['covered']}／{rating['expected']} 項。每類等權，兩項指標各占一半；缺任一項、AI 不可用或有未辨識頁面時保留總分。")
+st.table([{"評估類別":c,"文件品質分數":str(v) if v is not None else "證據不足"} for c,v in rating["categories"].items()])
+with st.expander("評分方法與支持引文"):
+    st.write("每項 0 分須有明示缺失或矛盾，1 分為部分揭露，2 分為具體且充分。資料不足留白。總分代表文件品質，無法作為法律合規認證。")
+    for criterion,(grade,loc,q,why) in rating["details"].items():
+        st.text(f"{criterion}　{grade}/2　{why}\n{loc}　{q}")
+st.subheader("整體分析結論")
+st.text(f"{r['document'][0]}　｜　{r['document'][1]}")
+st.caption(r["ai_note"])
+st.write(dict(r["lines"])["整體分析結論"])
+st.caption(dict(r["lines"])["文件涵蓋"])
+if r["ai"]:
+    st.caption(r["ai"]["coverage"])
+limits = [*r["document"][3], "本機規則與模型均可能漏讀圖表。適用條件不足或未找到原文時，保留不確定性。"]
+if r["ai"] and r["ai"]["limitations"]:
+    limits.append(r["ai"]["limitations"])
+with st.expander("分析限制與文件涵蓋"):
+    for msg in limits:
+        st.text(msg)
+
+st.header("缺漏與改善建議")
+if r["ai"]:
+    for item in r["ai"]["items"]:
+        with st.container(border=True):
+            st.text(item["issue_type"]+"｜"+item["title"])
+            st.text(item["reason"])
+            st.text("建議　"+item["recommendation"])
+            with st.expander("支持引文與規範"):
+                st.text(item["evidence"][0]+"　"+item["quote"])
+                st.text(item["source"])
+            if item.get("picture"):
+                st.image(base64.b64decode(item["picture"]), caption=item["evidence"][0]+"｜原始圖表節錄")
+for f in r["findings"]:
+    if f["狀態"] in ("疑似不符合","可改善"):
+        with st.container(border=True):
+            st.write(f["查核項目"]+"｜"+f["狀態"])
+            st.text(f["原因"]+"　"+f["改善與證據要求"])
+            for loc, quote in f["引文"][:2]:
+                st.text(loc+"　"+quote)
+if not r["ai"] and not any(f["狀態"] in ("疑似不符合","可改善") for f in r["findings"]):
+    st.write("本機查核未取得足以列為疑似不符合或可改善的證據。")
+if r["carbon"] or r["subtotals"]:
+    st.subheader("碳排放驗算與揭露小計")
+    for label, value in r["lines"]:
+        if label == "數值不一致":
+            st.text(value)
+    st.dataframe(r["carbon"] or r["subtotals"], hide_index=True)
+with st.expander("逐項查核、改善方向與原文"):
+    for f in r["findings"]:
+        st.write(f["查核項目"]+"｜"+f["狀態"])
+        st.text(f["原因"]+"　"+f["改善與證據要求"])
+        for loc, quote in f["引文"][:2]:
+            st.text(loc+"　"+quote)
+with st.expander("適用規範、版本與官方來源"):
+    st.caption("採用有日期的官方來源基準。適用性依文件證據判斷；歷史版本與企業條件不足時保留待確認。")
+    st.dataframe([{k:f[k] for k in ("規範","條文","義務性質","適用性說明","版本","生效","來源核對日","官方來源")}
+                  for f in r["findings"] if f["狀態"]!="不適用"], hide_index=True,
+                 column_config={"官方來源":st.column_config.LinkColumn("官方來源",display_text="查看")})
+with st.expander("台灣與國際規範差異"):
+    for val in dict.fromkeys(f["比較"] for f in r["findings"]):
+        st.write(val)
+if st.button("準備 PDF 與 Excel 報告", type="primary"):
+    try:
+        report=snapshot(r["document"],r["profile"],r["findings"],r["carbon"],r["totals"],r["lines"])
+        report["圖像"]=[(item["title"],item["evidence"][0],base64.b64decode(item["picture"]))
+                       for item in (r["ai"] or {}).get("items",[]) if item.get("picture")]
+        st.session_state.downloads=export(report)
+    except (ValueError,OSError):
+        st.error("報告目前無法產生，請稍後重試或縮小清冊。")
+if "downloads" in st.session_state:
+    pdf,xlsx=st.session_state.downloads
+    st.download_button("下載 PDF",pdf,"永續分析.pdf","application/pdf")
+    st.download_button("下載 Excel",xlsx,"永續分析.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+if st.button("分析另一份文件"):
+    st.session_state.pop("result",None)
+    st.session_state.pop("downloads",None)
+    st.rerun()
