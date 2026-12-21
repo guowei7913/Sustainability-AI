@@ -19,7 +19,7 @@ def test_assessment_pipeline(kind,rubric,monkeypatch):
                                 quote=refs[ref]["text"],reason="可核對當期的揭露內容。",basis="明示揭露"))
     provider = GeminiProvider({"GEMINI_API_KEY":"fixture","GEMINI_TW_FREE_DEMO":"1","GEMINI_ALLOW_UPLOADS":"1"},authorized=True)
     def reply(packet,prompt,limit,**kw):
-        assert kw["pdf"] is None and len(packet["rubric"])==5
+        assert kw["pdf"] is None and len(packet["rubric"])==1
         return dict(document_type=kind,items=[],assessments=results)
     monkeypatch.setattr(provider,"_request",reply)
     assert semantic(provider,rows,[],consent=True,kind=kind)["rating"]["total"] == 75
@@ -27,6 +27,7 @@ def test_assessment_pipeline(kind,rubric,monkeypatch):
     results[0]["evidence_id"]="unknown"
     partial=calculate(rubric,results,refs,candidates)
     assert partial["total"] is None and partial["covered"]==9
+    assert partial["provisional"]==75
     results[0]["evidence_id"]=candidates[rubric[0][0]][0]
     results[0]["grade"]=0
     assert calculate(rubric,results,refs,candidates)["total"] is None

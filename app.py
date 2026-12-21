@@ -62,6 +62,8 @@ if "result" not in st.session_state:
                 rating = (result["ai"] or {}).get("rating") or calculate(rubric,[],{}, {c[0]:[] for c in rubric})
                 result["rating"] = rating
                 result["lines"].append(("文件品質總分",str(rating["total"]) if rating["total"] is not None else "證據不足，暫不評分"))
+                if rating.get("provisional") is not None:
+                    result["lines"].append(("暫估分數（僅已完整評估類別）",str(rating["provisional"])))
                 result["lines"].extend((c, str(v) if v is not None else "證據不足") for c,v in rating["categories"].items())
                 result["lines"].append(("評分涵蓋",f"{rating['covered']}／{rating['expected']} 項可核對"))
                 for criterion,(grade,loc,q,why) in rating["details"].items():
@@ -77,6 +79,9 @@ r = st.session_state.result
 st.header("文件品質評估")
 rating = r["rating"]
 st.metric("整體評分", f"{rating['total']} / 100" if rating["total"] is not None else "暫不評分")
+if rating.get("provisional") is not None:
+    st.metric("暫估分數（僅已完整評估類別）",f"{rating['provisional']} / 100")
+st.caption("至少八成類別的兩項指標均有可核對證據，且沒有未辨識頁面，才顯示完整類別的等權平均暫估分數。")
 st.caption(f"可核對 {rating['covered']}／{rating['expected']} 項。每類等權，兩項指標各占一半；缺任一項、AI 不可用或有未辨識頁面時保留總分。")
 st.table([{"評估類別":c,"文件品質分數":str(v) if v is not None else "證據不足"} for c,v in rating["categories"].items()])
 with st.expander("評分方法與支持引文"):

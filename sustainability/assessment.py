@@ -85,4 +85,8 @@ def calculate(rubric, assessments, refs, candidates, *, incomplete=False):
     total = None
     if scores and all(v is not None for v in scores.values()) and not incomplete:
         total = int((Decimal(sum(scores.values()))/len(scores)).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
-    return {"total":total,"categories":scores,"details":details,"covered":len(details),"expected":len(rubric)*2}
+    full = [v for v in scores.values() if v is not None]
+    provisional = None
+    if not incomplete and full and len(full)<len(scores) and len(full)*5>=len(scores)*4:
+        provisional = int((Decimal(sum(full))/len(full)).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+    return {"total":total,"provisional":provisional,"categories":scores,"details":details,"covered":len(details),"expected":len(rubric)*2}

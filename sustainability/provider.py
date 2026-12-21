@@ -35,13 +35,17 @@ def upload_refs(finding):
     return {f"E{i}": (loc, quote[:250]) for i, (loc, quote) in enumerate(finding["引文"][:3], 1)}
 
 
+class QuotaExhausted(ValueError):
+    pass
+
+
 def reserve_call():
     with _quota_lock:
         now = monotonic()
         while _daily_calls and now - _daily_calls[0] >= 86400:
             _daily_calls.popleft()
         if len(_daily_calls) >= 20:
-            raise ValueError("全站單日額度已滿，使用離線規則")
+            raise QuotaExhausted("全站單日額度已滿，使用離線規則")
         _daily_calls.append(now)
 
 
@@ -118,8 +122,10 @@ class GeminiProvider:
             return json.loads(candidate["content"]["parts"][-1]["text"])
         except HTTPError as error:
             if error.code == 429:
-                raise ValueError("服務額度已滿，使用離線規則") from None
+                raise QuotaExhausted("服務額度已滿，使用離線規則") from None
             raise ValueError(f"模型服務未能完成請求（HTTP {error.code}），使用離線規則") from None
+        except QuotaExhausted:
+            raise
         except (OSError, URLError, KeyError, IndexError, ValueError, TypeError):
             raise ValueError("服務不可用或額度已滿，使用離線規則") from None
 
