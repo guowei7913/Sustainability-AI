@@ -194,7 +194,7 @@ def semantic(provider, rows, findings, *, consent=False, invite='', pdf=None, st
                 fields["issue_type"] = {"type":"STRING","enum":["明確缺失","潛在問題","證據不足","已揭露"]}
                 schema["properties"]["items"]["items"]["required"].append("issue_type")
             reply = provider._request(packet, prompt, 8192 if rubric else 4096, input_limit=350000, response_limit=65536,
-                                      pdf=pdf, schema=schema)
+                                      pdf=pdf, schema=schema,retry_state=state)
         except ValueError as exc:
             limitations.append(str(exc))
             break

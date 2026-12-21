@@ -1,7 +1,7 @@
 """受限的語意輔助；規則判定、證據位置與排放計算由本機負責。"""
 from collections import deque
 from threading import Lock
-from time import monotonic
+from time import monotonic, sleep
 import re
 import hashlib
 import hmac
@@ -73,12 +73,11 @@ class GeminiProvider:
     def select(self, packet):
         return self._request(packet, "只選取相關引文。回傳 JSON id 與整數 citation，無相關引文回 -1。", 128)
 
-    def _request(self, packet, instruction, output_limit, *, input_limit=2000, response_limit=16384, pdf=None, schema=None):
+    def _request(self, packet, instruction, output_limit, *, input_limit=2000, response_limit=16384, pdf=None, schema=None, retry_state=None):
         if not self.key or not self.authorized:
             raise ValueError("未授權或無金鑰，使用離線規則")
         if not re.fullmatch(r"gemini-[a-z0-9.-]{1,55}", self.model) or len(json.dumps(packet, ensure_ascii=False)) > input_limit:
             raise ValueError("模型設定或輸入長度超出限制")
-        reserve_call()
         body = {"systemInstruction": {"parts": [{"text": instruction}]},
                 "contents": [{"parts": [{"text": json.dumps(packet, ensure_ascii=False)}]}],
                 "generationConfig": {"responseMimeType": "application/json", "temperature": 0,
@@ -91,11 +90,26 @@ class GeminiProvider:
         if schema:
             body["generationConfig"]["responseSchema"] = schema
         req = Request(f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
-                      data=json.dumps(body).encode(), headers={"Content-Type": "application/json",
+                      data=json.dumps(body,ensure_ascii=False,separators=(",",":")).encode(), headers={"Content-Type": "application/json",
                                                               "x-goog-api-key": self.key})
         try:
-            with build_opener(NoRedirect()).open(req, timeout=60 if input_limit > 2000 else 8) as response:
-                raw = response.read(response_limit + 1)
+            for attempt in range(2):
+                if attempt:
+                    retry_state["calls"] = retry_state.get("calls",0) + 1
+                reserve_call()
+                try:
+                    with build_opener(NoRedirect()).open(req, timeout=60 if input_limit > 2000 else 8) as response:
+                        raw = response.read(response_limit + 1)
+                    break
+                except HTTPError as error:
+                    if error.code != 503:
+                        raise
+                    delay = (error.headers or {}).get("Retry-After","1")
+                    error.close()
+                    if (attempt or retry_state is None or retry_state.get("calls",0)>=5 or
+                            not re.fullmatch(r"[0-9]{1,2}",delay) or int(delay)>5):
+                        raise
+                    sleep(max(1,int(delay)))
             if len(raw) > response_limit:
                 raise ValueError
             candidate = json.loads(raw)["candidates"][0]
