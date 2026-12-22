@@ -2,7 +2,6 @@
 import streamlit as st
 import base64
 
-from sustainability.assessment import rubric_for, calculate
 from sustainability.automatic import consolidated, evaluate, semantic
 from sustainability.provider import GeminiProvider
 from sustainability.reports import export, snapshot
@@ -48,7 +47,7 @@ if "result" not in st.session_state:
                 if consent:
                     progress.write("正在分析文件語意與揭露內容，並核對模型引用的原文。")
                     try:
-                        result["ai"] = semantic(provider,doc["rows"],result["findings"],consent=True,invite=invite,
+                        result["ai"] = semantic(provider,doc["rows"],result["findings"],consent=True,invite=invite,advice_only=True,
                                                 kind=result["document"][1], unreadable=doc.get("coverage",{}).get("未辨識",[]),
                                                 state=st.session_state.setdefault("budget",{}))
                         result["ai_note"] = "Gemini 語意分析與本機規則初審。"
@@ -58,8 +57,7 @@ if "result" not in st.session_state:
                     except ValueError as err:
                         result["ai_note"] = str(err)
                 result["lines"] = consolidated(result)
-                rubric = rubric_for(result["document"][1])
-                rating = (result["ai"] or {}).get("rating") or calculate(rubric,[],{}, {c[0]:[] for c in rubric})
+                rating = result["local_rating"]
                 result["rating"] = rating
                 result["lines"].append(("文件品質總分",str(rating["total"]) if rating["total"] is not None else "證據不足，暫不評分"))
                 if rating.get("provisional") is not None:
@@ -82,7 +80,7 @@ st.metric("整體評分", f"{rating['total']} / 100" if rating["total"] is not N
 if rating.get("provisional") is not None:
     st.metric("暫估分數（僅已完整評估類別）",f"{rating['provisional']} / 100")
 st.caption("至少八成類別的兩項指標均有可核對證據，且沒有未辨識頁面，才顯示完整類別的等權平均暫估分數。")
-st.caption(f"可核對 {rating['covered']}／{rating['expected']} 項。每類等權，兩項指標各占一半；缺任一項、AI 不可用或有未辨識頁面時保留總分。")
+st.caption(f"可核對 {rating['covered']}／{rating['expected']} 項。每類等權，兩項指標各占一半；分數來自本機可核對證據；缺任一項或有未辨識頁面時保留總分。")
 st.table([{"評估類別":c,"文件品質分數":str(v) if v is not None else "證據不足"} for c,v in rating["categories"].items()])
 with st.expander("評分方法與支持引文"):
     st.write("每項 0 分須有明示缺失或矛盾，1 分為部分揭露，2 分為具體且充分。資料不足留白。總分代表文件品質，無法作為法律合規認證。")
@@ -103,6 +101,10 @@ with st.expander("分析限制與文件涵蓋"):
         st.text(msg)
 
 st.header("缺漏與改善建議")
+for status, topic, location, action in r["local_notes"]:
+    st.text(f"{status}｜{topic}")
+    st.text(action)
+    st.caption(location)
 if r["ai"]:
     for item in r["ai"]["items"]:
         with st.container(border=True):
@@ -121,7 +123,7 @@ for f in r["findings"]:
             st.text(f["原因"]+"　"+f["改善與證據要求"])
             for loc, quote in f["引文"][:2]:
                 st.text(loc+"　"+quote)
-if not r["ai"] and not any(f["狀態"] in ("疑似不符合","可改善") for f in r["findings"]):
+if not r["ai"] and not r["local_notes"] and not any(f["狀態"] in ("疑似不符合","可改善") for f in r["findings"]):
     st.write("本機查核未取得足以列為疑似不符合或可改善的證據。")
 if r["carbon"] or r["subtotals"]:
     st.subheader("碳排放驗算與揭露小計")

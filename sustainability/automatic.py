@@ -3,6 +3,7 @@ from .screening import assess, UNKNOWN
 from .search import build, search
 from .compliance import analyze, suggestions, rules
 from .inventory import audit, disclosed_subtotals
+from .local_assessment import local_assessment
 from .catalog import sources
 from .assessment import rubric_for, collect, calculate
 from .provider import QuotaExhausted
@@ -63,7 +64,8 @@ def evaluate(doc, *, visual_review=False):
             f["適用性說明"] = f["適用性說明"].replace("條件依使用者確認","條件依文件線索初判")
             if f["狀態"] in ("符合","可改善","疑似不符合") and any(loc in ocr_pages for loc,_ in f["引文"]):
                 f["狀態"], f["原因"] = "待人工確認", "候選證據包含 OCR 辨識內容，無法據以定案。"
-        return {'document':(doc['source'],assessment.primary,assessment.evidence,doc['warnings']), 'profile':profile,'findings':findings,'carbon':carbon,'totals':totals,'subtotals':disclosed_subtotals(db),
+        rating, notes = local_assessment(doc,assessment.primary,carbon)
+        return {'local_rating':rating,'local_notes':notes,'document':(doc['source'],assessment.primary,assessment.evidence,doc['warnings']), 'profile':profile,'findings':findings,'carbon':carbon,'totals':totals,'subtotals':disclosed_subtotals(db),
                 'coverage':coverage, 'locations':len(doc['rows'])}
     finally:
         db.close()
@@ -89,8 +91,13 @@ def consolidated(result):
         observations = [f["查核項目"]+"："+f["原因"] for f in local[:3]]
         observations.extend(f"{r['位置']} 重算差異 {r['差異 tCO2e']} tCO₂e"
                             for r in result["carbon"] if r.get("差異 tCO2e") not in (None,"0","0.000"))
+        rating = result.get("local_rating",{})
+        if rating.get("covered"):
+            observations.insert(0,f"本機已核對 {rating['covered']}／{rating['expected']} 項文件品質指標，評分依據可展開查看")
         lines.append(("整體分析結論",result["document"][1]+"。"+("；".join(observations[:4]) or
                      "目前可讀證據與企業條件不足以作出確定的合規結論。")))
+    for status, topic, loc, advice in result.get("local_notes", []):
+        lines.append((status, f"{topic}｜{loc}　{advice}"))
     for r in result["subtotals"]:
         lines.append(("揭露小計核對","　".join(f"{k} {v}" for k,v in r.items())))
     for r in result["carbon"]:
@@ -100,7 +107,7 @@ def consolidated(result):
     return lines
 
 
-def semantic(provider, rows, findings, *, consent=False, invite='', pdf=None, state=None, unreadable=(), kind=None):
+def semantic(provider, rows, findings, *, consent=False, invite='', pdf=None, state=None, unreadable=(), kind=None, advice_only=False):
     """每批有獨立證據範圍；PDF 原件只傳一次，段落與儲存格保留原位置。"""
     import hashlib
     import hmac
@@ -193,16 +200,19 @@ def semantic(provider, rows, findings, *, consent=False, invite='', pdf=None, st
                       "items":{"type":"ARRAY","maxItems":6,"items":{"type":"OBJECT","properties":fields,
                       "required":list(fields)}}},"required":["document_type","items"]}
             if rubric:
-                prompt += ("逐條評估 rubric，僅引用該類別的候選原文；每條最多一筆。"
-                           "0 僅限直接證明缺失或矛盾，1 有揭露但僅部分支持，2 有具體且足夠證據。"
-                           "沒有充分依據則略過，不因未檢索到而給零分。reason 解釋原文如何支持分級。"
-                           "items 優先列明確矛盾，再列潛在問題；切勿將教材說明列當實際清冊數據。")
-                assessment_fields = {k:{"type":"STRING"} for k in ("criterion","basis","evidence_id","quote","reason")}
-                assessment_fields["basis"]["enum"] = ["明示缺失","明示揭露"]
-                assessment_fields["grade"] = {"type":"INTEGER","minimum":0,"maximum":2}
-                schema["properties"]["assessments"] = {"type":"ARRAY","items":{"type":"OBJECT",
-                    "properties":assessment_fields,"required":list(assessment_fields)}}
-                schema["required"].append("assessments")
+                if advice_only:
+                    prompt += "依本類別節錄分析揭露限制、矛盾與可執行的改善；不產生分數或法律結論。"
+                else:
+                    prompt += ("逐條評估 rubric，僅引用該類別的候選原文；每條最多一筆。"
+                               "0 僅限直接證明缺失或矛盾，1 有揭露但僅部分支持，2 有具體且足夠證據。"
+                               "沒有充分依據則略過，不因未檢索到而給零分。reason 解釋原文如何支持分級。"
+                               "items 優先列明確矛盾，再列潛在問題；切勿將教材說明列當實際清冊數據。")
+                    assessment_fields = {k:{"type":"STRING"} for k in ("criterion","basis","evidence_id","quote","reason")}
+                    assessment_fields["basis"]["enum"] = ["明示缺失","明示揭露"]
+                    assessment_fields["grade"] = {"type":"INTEGER","minimum":0,"maximum":2}
+                    schema["properties"]["assessments"] = {"type":"ARRAY","items":{"type":"OBJECT",
+                        "properties":assessment_fields,"required":list(assessment_fields)}}
+                    schema["required"].append("assessments")
                 fields["issue_type"] = {"type":"STRING","enum":["明確缺失","潛在問題","證據不足","已揭露"]}
                 schema["properties"]["items"]["items"]["required"].append("issue_type")
             retry = state if limit-state["calls"] > len(batches)-index-1 else None
@@ -220,7 +230,7 @@ def semantic(provider, rows, findings, *, consent=False, invite='', pdf=None, st
         if rubric and reply.get("document_type") != kind:
             limitations.append(category+"：模型無法確認文件類型。")
             continue
-        if rubric and isinstance(reply.get("assessments"),list):
+        if rubric and not advice_only and isinstance(reply.get("assessments"),list):
             for entry in reply["assessments"]:
                 if not isinstance(entry,dict) or entry.get("criterion") not in (a,b):
                     continue
@@ -268,7 +278,7 @@ def semantic(provider, rows, findings, *, consent=False, invite='', pdf=None, st
                           "issue_type":item.get("issue_type","待核對")})
             summaries.append(f"{item['title']}（{loc}）")
     rating = None
-    if rubric and processed:
+    if rubric and processed and not advice_only:
         rating = calculate(rubric,assessments,passages,categories,incomplete=bool(unreadable))
     if not items and not (rating and rating["covered"]):
         raise ValueError("未取得可核對的 AI 觀察，僅呈現本機結果。" + " ".join(dict.fromkeys(limitations)))
