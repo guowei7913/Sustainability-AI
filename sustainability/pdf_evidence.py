@@ -223,6 +223,64 @@ def _resolve(row, pages, stats):
     return dict(row,quote=quote), (detail,usable,False)
 
 
+def short_support(code, row, index, year=None):
+    """從模型引用的附近頁面取回獨立片段；不跨欄合成一句話。"""
+    patterns = {
+        "E2":rf"截至{year}年底?,累計(?:建置|安裝|完成)[^。]{{0,45}}(?:發電量|節電量)[^。]{{0,40}}。",
+        "S2":r"(?:自)?20\d\d年至20\d\d年,?[^。]{1,20}(?:率|比率)由\d+(?:\.\d+)?%(?:降至|升至|增至)\d+(?:\.\d+)?%",
+        "T1":r"20\d\d年範疇[一二三、123]+較基準年20\d\d年減量[\d.]+%",
+        "Q1":r"(?:1\s*(?:kcal|kWh|GJ)\s*=\s*[\d.]+\s*(?:kWh|GJ|MJ))|[^。;]{2,16}熱值參考[^。;]{3,50}。",
+        "Q2":r"[^。;]{0,12}範疇[一二三、及123]+基準年為20\d\d年,排放量[\d,.]+\s*tCO2e|(?:本次|本報告書)[^。]{0,65}確信(?:標的|範圍)(?:限於|涵蓋|包括|不包含)[^。]{3,70}。",
+    }
+    found = []
+    items = row.get("support")
+    for item in [row]+(items[:4] if isinstance(items,list) else []):
+        if not isinstance(item,dict):
+            continue
+        quote = normalize(field(item,"quote"))
+        if len(quote)<12 or len(quote)>1800:
+            continue
+        numbers = set(page_numbers(item.get("page"),len(index)))
+        hint = table_locator(quote,index)
+        if hint:
+            numbers.add(hint)
+        raw = str(item.get("page",""))
+        if raw.isascii() and raw.isdigit() and len(raw)<=4:
+            numbers.update(n for n,t in enumerate(index,1) if re.search(
+                rf"(?<!\d)(?:{int(raw)}目錄.{{0,100}}附錄{int(raw)+1}|{int(raw)-1}目錄.{{0,100}}附錄{int(raw)})(?!\d)",t))
+        for n in sorted(numbers)[:6]:
+            text = index[n-1]
+            def add(fragment,purpose):
+                fragment = fragment.strip()
+                if len(fragment)>=10 and not any(fragment in old["quote"] for old in found):
+                    found.append(dict(page=n,quote=fragment,purpose=purpose))
+            if quote in text:
+                continue
+            for fragment in re.split(r"\.{3,}|…+|[;。]",quote):
+                if len(fragment)>=12 and fragment in text and fragment!=quote:
+                    add(fragment,"原頁可核對片段")
+            if code not in patterns:
+                continue
+            for m in re.finditer(patterns[code],text):
+                values = set(re.findall(r"\d+(?:[.,]\d+)*",m[0]))
+                tokens = set(re.findall(r"\d+(?:[.,]\d+)*",quote))
+                if code=="E2":
+                    related = year and any(term in quote and term in m[0] for term in ("再生能源","太陽能","風力","節電量"))
+                elif code=="Q1":
+                    related = "換算" in quote and ("係數" in quote or "熱值" in quote)
+                elif code=="Q2":
+                    related = ("確信" in m[0] and "確信" in quote or "基準年" in quote and
+                               "基準年" in m[0] and bool(values & tokens))
+                elif code=="S2":
+                    related = (len(values & tokens)>=2 and any(term in m[0] and term in quote
+                               for term in ("離職率","留任率","流動率","敬業度","參與率","受訓率")))
+                else:
+                    related = values <= tokens and "範疇" in quote
+                if related:
+                    add(m[0],"原頁補核")
+    return found[:5]
+
+
 def log_counts(stats):
     logger = logging.getLogger(__name__)
     level = logging.WARNING if stats["missing"] or stats["invalid"] or stats["no_quote"] or not stats["matched"] else logging.INFO

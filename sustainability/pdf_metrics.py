@@ -28,8 +28,9 @@ def quantity(value,unit):
     return dim,number(value)*scale
 
 
-def claims(text, year):
-    for clause in re.split(r"[。；;\n]",unicodedata.normalize("NFKC",text)):
+def claims(text, year, *, positions=False):
+    for part in re.finditer(r"[^。；;\n]+",unicodedata.normalize("NFKC",text)):
+        clause = part[0]
         if re.search(r"美元|美金|人民幣|港幣|USD|EUR|日圓|歐元",clause):
             continue
         for m in CLAIM.finditer(clause):
@@ -53,7 +54,62 @@ def claims(text, year):
             dim, value = quantity(m[2],m[3])
             method = tuple(re.findall(r"市場基準|地[域區]基準|地點基準|位置基準",segment))
             key = (m[1],dim,period,tuple(bounds),tuple(scopes),method,mode)
-            yield key, value, m[2]+m[3]
+            if positions:
+                yield key,value,m[2]+m[3],part.start()+m.start(2),part.start()+m.end(3),bool(periods)
+            else:
+                yield key, value, m[2]+m[3]
+
+
+def reconcile_amounts(summary, checks, pages, year):
+    """只訂正模型敘述的金額倍數。引文、頁碼及原始回覆一律保持原樣。"""
+    if not year:
+        return summary,checks,{}
+    evidence = {}
+    for n,text in enumerate(pages,1):
+        if "元" not in text:
+            continue
+        for key,value,raw,_,_,dated in claims(text,year,positions=True):
+            if key[1]=="元" and key[2]==year and key[-1]=="實績":
+                entries = evidence.setdefault(key,{})
+                hits = entries.setdefault(value,[])
+                if dated:
+                    hits.append((n,raw))
+    corrections = {}
+
+    def revise(text,section):
+        normalized = unicodedata.normalize("NFKC",text)
+        edits = []
+        for key,value,raw,start,end,_ in claims(normalized,year,positions=True):
+            options = evidence.get(key,{})
+            if len(options)!=1 or value in options:
+                continue
+            actual,hits = next(iter(options.items()))
+            if not hits or not actual or not value:
+                continue
+            page,source = hits[0]
+            # 單位錯置須數字本身相同，不用相似數值覆寫疑似口徑差異。
+            if number(re.match(NUMBER,raw)[0])!=number(re.match(NUMBER,source)[0]):
+                continue
+            ratio = max(actual,value)/min(actual,value)
+            edits.append((start,end,source))
+            note = corrections.setdefault(key,dict(sections=[],page=page,source=source,wrong=raw,ratio=ratio))
+            if section not in note["sections"]:
+                note["sections"].append(section)
+        if not edits:
+            return text
+        for start,end,source in reversed(edits):
+            normalized = normalized[:start]+source+normalized[end:]
+        return normalized
+
+    summary = revise(summary,"摘要")
+    updated = []
+    for row in checks:
+        copy = row.copy()
+        for name in ("reason","basis","review","consistency","advice"):
+            if isinstance(row.get(name),str) and isinstance(row.get("id"),str):
+                copy[name] = revise(row[name],row["id"])
+        updated.append(copy)
+    return summary,updated,corrections
 
 
 def inconsistencies(summary, checks, pages, year):
@@ -77,11 +133,12 @@ def inconsistencies(summary, checks, pages, year):
         for n,text in enumerate(pages,1):
             for k,v,raw in claims(text,year):
                 if k in groups and v in groups[k]:
-                    sources.setdefault(k,[]).append(f"PDF 第 {n} 頁 {raw}")
+                    sources.setdefault(k,{})[n,raw] = v
     for key, values in groups.items():
         if len(values)<2:
             continue
-        refs = sources.get(key,[])
+        entries = sources.get(key,{})
+        refs = [f"PDF 第 {n} 頁 {raw}" for n,raw in entries]
         ordered = sorted(values)
         ratio = ""
         if ordered[0]>0:
@@ -89,12 +146,13 @@ def inconsistencies(summary, checks, pages, year):
             if multiple >= 2:
                 ratio = f"（相差 {multiple:,.4f}".rstrip("0").rstrip(".")+" 倍）"
         parts = [f"{s} {raw}" for items in values.values() for s,raw in items.items()]
-        issue = (f"{key[2]} 年{key[0]}{key[-1]}數值矛盾待核對："+"、".join(parts[:6])+ratio+"。"+
-                 ("；".join(refs[:3]) or "未定位同口徑原文")+"。請財務及指標權責單位依原表、期間與合併範圍統一單位，逐項重算至差異為零。")
+        kind = "原表差異待查" if len(set(entries.values()))>1 else "AI 摘述待查"
+        issue = (f"{kind}｜{key[2]} 年{''.join(key[3]+key[4]+key[5])}{key[0]}{key[-1]}數值矛盾待核對："+"、".join(parts[:6])+ratio+"。"+
+                 ("；".join(refs[:3]) or "未定位同口徑原文")+"。先比對原表單位、期間及合併範圍，不逕認企業缺失。")
         for items in values.values():
             for section in items:
-                conflicts.setdefault(section,[]).append(issue)
-    return {k:" ".join(v) for k,v in conflicts.items()}
+                conflicts.setdefault(section,{})[key] = issue
+    return {k:"\n".join(v.values()) for k,v in conflicts.items()}
 
 
 def performance(original,year):

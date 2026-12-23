@@ -11,7 +11,7 @@ FACETS = {
     "D2": (("重大影響", r"衝擊|影響|風險|impact|risk"), ("管理作法",r"管理|減緩|改善|管控|執行|監測|追蹤|mitigat|managed|monitor")),
     "E1": (("排放類別",r"範疇[一二三123]|直接排放|scope\s*[123]|direct emissions"),
            ("排放量與單位",r"[\d,.]+\s*(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2)|(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2e?).{0,12}\d")),
-    "E2": (("執行措施",r"汰換|導入|施作|改造|安裝|完成|改善|installed|implemented|replaced"),
+    "E2": (("執行措施",r"汰換|導入|施作|改造|安裝|累計建置|完成|改善|installed|implemented|replaced"),
            ("量化實績",r"\d[\d,.]*\s*(?:%|萬?度|公噸|公斤|噸|立方|[kmg]wh|[gt]j|tco2|m3)|PUE[^。]{0,80}(?:優化至|降至|實測|實績|為|達|was|to)\s*\d+\.\d+")),
     "S1": (("受益對象",r"員工|同仁|人員|勞工|職員|學生|學員|社區|供應商|employees|workers|students|community"),
            ("實際措施",r"舉辦|辦理|提供|參訓|受訓|開設|完成|參加|培訓|補助|訓練|推動|trained|provided|implemented")),
@@ -23,10 +23,10 @@ FACETS = {
            ("期限與目標",r"20\d{2}.{0,35}(?:%|淨零|目標|降至|減量|net zero|target)|(?:目標|target).{0,35}20\d\d")),
     "T2": (("當期進度",r"達成率|實績|已完成|未達|達標|達成情形|progress|achieved|missed"),
            ("差距處理",r"改善|調整|補強|差距|原因|修正|corrective|adjust|gap")),
-    "Q1": (("方法",r"計算|加總|換算|係數|量測|公式|calculation|factor|measured"),
+    "Q1": (("方法",r"計算|加總|換算|係數|量測|公式|calculation|factor|measured|1\s*(?:kcal|kWh|GJ)\s*=\s*[\d.]+\s*(?:kWh|GJ|MJ)"),
            ("資料來源",r"紀錄|帳單|電表|系統|發票|公告|來源|records?|invoice|meter|source")),
     "Q2": (("跨期口徑",r"歷年|各年|年度統計|重編|基準年|跨期|comparab|restate|base year"),
-           ("確信標的與範圍",r"(?:確信|assurance).{0,40}(?:涵蓋|範圍|標的|限於|scope|selected|covers)|未(?:取得|進行|委託).{0,10}確信")),
+           ("確信標的與範圍",r"確信(?:標的|範圍)?(?:涵蓋|包括|限於|不包含)|assurance.{0,40}(?:selected|covers)|未(?:取得|進行|委託).{0,10}確信")),
 }
 
 TASKS = {
