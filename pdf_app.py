@@ -35,10 +35,12 @@ digest=hashlib.sha256(upload.getbuffer()).hexdigest() if upload else ""
 if st.session_state.get("document_id")!=digest:
     st.session_state.document_id=digest
     st.session_state.pop("report",None)
+st.write("開始分析後，完整 PDF 會送至第三方 AI 平台中分析。免費服務可能使用輸入與回覆改善產品，並可能由人工審閱。")
 with st.expander("隱私與資料處理聲明", expanded=False):
-    st.write("開始分析後，完整 PDF 會送至 Google Gemini。免費服務可能使用輸入與回覆改善產品，並由人工審閱。")
-    consent=st.checkbox("我年滿 18 歲，目前在台灣以專業用途使用，有權傳送這份公開且不含個資或機密的 PDF，並同意上述處理。",key="consent_"+digest)
-if st.button("開始 AI 分析",type="primary",disabled=not (enabled and digest and consent) or "report" in st.session_state):
+    st.write("第三方處理服務為 Google Gemini。請先確認使用資格，再勾選下方的文件傳送同意欄。")
+    eligible=st.checkbox("我年滿 18 歲，目前在台灣以專業用途進行教育活動，且有權傳送此文件。",key="eligible_"+digest)
+consent=st.checkbox("以教育用途使用，此份文件為可公開且不含個資或機密的 PDF，並同意上述隱私聲明處理。",key="consent_"+digest)
+if st.button("開始分析",type="primary",disabled=not (enabled and digest and eligible and consent) or "report" in st.session_state):
     slot=capacity()
     if monotonic()-st.session_state.get("last",-60)<15:
         st.info("請在上次請求十五秒後再試。")
