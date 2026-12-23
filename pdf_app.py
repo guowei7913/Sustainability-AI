@@ -5,7 +5,7 @@ from time import monotonic
 
 import streamlit as st
 
-from sustainability.pdf_wrapper import analyze_pdf
+from sustainability.pdf_wrapper import analyze_pdf, pages
 from sustainability.provider import reserve_call
 
 
@@ -32,15 +32,26 @@ enabled=setting("GEMINI_FREE_PDF_ENABLED")=="1" and bool(key)
 if not enabled:
     st.info("此站尚未啟用 PDF 分析服務。")
 digest=hashlib.sha256(upload.getbuffer()).hexdigest() if upload else ""
-if st.session_state.get("document_id")!=digest:
+if st.session_state.get("document_id")!=digest or "pdf_error" not in st.session_state:
     st.session_state.document_id=digest
     st.session_state.pop("report",None)
-st.write("開始分析後，完整 PDF 會送至第三方 AI 平台中分析。免費服務可能使用輸入與回覆改善產品，並可能由人工審閱。")
+    st.session_state.pdf_error="無法確認 PDF 格式，請重新選擇文件。" if upload else ""
+    if upload:
+        try:
+            with capacity():
+                pages(upload.getvalue())
+            st.session_state.pdf_error=""
+        except ValueError as exc:
+            st.session_state.pdf_error=str(exc)
+valid_pdf=bool(digest) and st.session_state.get("pdf_error")==""
+if st.session_state.get("pdf_error"):
+    st.error(st.session_state.pdf_error)
+st.write("開始分析後，完整 PDF 會送至 AI 平台中分析。免費服務可能使用輸入與回覆改善產品。")
 with st.expander("隱私與資料處理聲明", expanded=False):
-    st.write("第三方處理服務為 Google Gemini。請先確認使用資格，再勾選下方的文件傳送同意欄。")
-    eligible=st.checkbox("我年滿 18 歲，目前在台灣以專業用途進行教育活動，且有權傳送此文件。",key="eligible_"+digest)
-consent=st.checkbox("以教育用途使用，此份文件為可公開且不含個資或機密的 PDF，並同意上述隱私聲明處理。",key="consent_"+digest)
-if st.button("開始分析",type="primary",disabled=not (enabled and digest and eligible and consent) or "report" in st.session_state):
+    st.write("使用資格：須年滿 18 歲，目前在台灣以專業用途進行教育活動，並有權將完整文件傳送給第三方 AI 分析服務。免費服務可能保留輸入與回覆，並由人工審閱。")
+    st.markdown("[第三方服務提供者與隱私政策](https://policies.google.com/privacy?hl=zh-TW) · [免費服務條款與資料用途](https://ai.google.dev/gemini-api/terms)")
+consent=st.checkbox("本人符合使用資格，以教育用途使用，此份文件為可公開且不含個資或機密的 PDF，並同意上述隱私聲明處理。",key="pdf_consent_"+digest)
+if st.button("開始分析",type="primary",disabled=not (enabled and valid_pdf and consent) or "report" in st.session_state):
     slot=capacity()
     if monotonic()-st.session_state.get("last",-60)<15:
         st.info("請在上次請求十五秒後再試。")
