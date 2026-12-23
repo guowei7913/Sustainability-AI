@@ -76,6 +76,29 @@ def read_rows(layer, text, pages):
                     pages.emissions.append((int(year),n,scope,*cells))
 
 
+def parent_emissions(pages, year):
+    """兩列須在同頁同年同一母公司欄，跨頁數值也必須一致。"""
+    by_scope = {}
+    for y, page, scope, parent, _ in getattr(pages, "emissions", []):
+        if y == year:
+            by_scope.setdefault(scope, {}).setdefault(number(parent), set()).add(page)
+    first, second = (by_scope.get(scope, {}) for scope in ("範疇一", "範疇二"))
+    if len(first) != 1 or len(second) != 1:
+        return ""
+    a, b = next(iter(first)), next(iter(second))
+    common = first[a] & second[b]
+    if not common:
+        return ""
+    sources = "、".join(map(str, sorted(common)))
+    note = (f"{year} 年母公司範疇一 {a:,f}、範疇二 {b:,f}，合計 {a+b:,f} tCO2e"
+            f"（PDF 第 {sources} 頁，未加計子公司）。")
+    third = by_scope.get("範疇三", {})
+    if len(third) == 1:
+        c = next(iter(third))
+        note += f"母公司範疇三 {c:,f} tCO2e（PDF 第 {min(third[c])} 頁）。"
+    return note
+
+
 def table_findings(pages, index, year):
     notes, conflicts = [], {}
     if not year:
@@ -100,7 +123,14 @@ def table_findings(pages, index, year):
             continue
         (n,a,b),(m,c,d) = rows
         if number(a)==number(c) and number(b)!=number(d):
-            conflicts["E1"] = (f"原表差異待查｜{year} {scope}子公司欄：PDF 第 {n} 頁 {b}、第 {m} 頁 {d} tCO2e，"
-                               f"相差 {abs(number(b)-number(d))} tCO2e。請碳管理單位核對兩表子公司名單、排放方法及查驗底稿，"
-                               "確認同口徑後再逐位比對，不逕認缺失。")
+            delta = abs(number(b)-number(d))
+            scale = min(number(b),number(d))
+            note = (f"{year} {scope}子公司欄：PDF 第 {n} 頁 {b}、第 {m} 頁 {d} tCO2e，"
+                    f"相差 {delta} tCO2e。請碳管理單位核對兩表子公司名單、排放方法及查驗底稿，"
+                    "確認同口徑後再逐位比對，不逕認缺失。")
+            if delta < Decimal("0.01") and delta*1000000 < scale:
+                notes.append("微小數差待核｜"+note+"差額低於 0.01 tCO2e 且小於較小值的百萬分之一，"
+                             "僅作評分分流，不免除申報精度、門檻與查驗要求。")
+            else:
+                conflicts["E1"] = "\n".join(filter(None,[conflicts.get("E1"),"原表差異待查｜"+note]))
     return notes,conflicts

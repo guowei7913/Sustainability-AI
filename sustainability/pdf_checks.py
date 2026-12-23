@@ -269,6 +269,17 @@ def check_claim(row, criterion, warnings):
     return field(row,"conflict")
 
 
+def unresolved_gap(review):
+    """按子句判斷缺口極性。轉折、並列與新述詞終止前一否定的作用域。"""
+    for clause in re.split(r"[，。；,;：！\n]|但是?|惟|然而|仍|卻|並且|同時|另有|以及|且", review):
+        for gap in re.finditer(r"缺(?:少|乏)?必要|缺少|未揭露|無法核對|未能確認|重大缺口尚|未說明|未交代|未解釋", clause):
+            prefix = clause[:gap.start()]
+            negative = re.search(r"(?:未發現|未見|查無|沒有(?:發現)?|不存在|無(?!法|從|論|關))([^無未不]*)$", prefix)
+            if not negative or re.search(r"確認|提及|表示|發生|指出|發現|之後|[及與]|為", negative[1]):
+                return True
+    return bool(re.search(r"仍缺",review))
+
+
 def full_support(row, code, matched):
     """充分須有實質依據及交叉核對；逐字相符另計權重。"""
     basis, review = field(row,"basis"), field(row,"review")
@@ -280,10 +291,7 @@ def full_support(row, code, matched):
     if "review" in row:
         if not re.search(r"第\s*\d+|頁|表|註|附錄|p\.\s*\d+",review,re.I):
             return False
-        # 「未發現…未揭露」是否定缺口。只消去同一短句，後續轉折仍須查核。
-        review = re.sub(r"(?:未發現|未見|查無|沒有發現)(?:(?!但|惟|然而|仍|卻|並且|[，。；,;]).){0,22}?"
-                        r"(?:未揭露|未說明)(?:之)?(?:情形|情況|問題|事項|缺失)", "", review)
-        if re.search(r"仍缺|未揭露|無法核對|未能確認|缺少必要|重大缺口尚|未說明", review):
+        if unresolved_gap(review):
             return False
     if re.search(r"僅提及|無法核對|未能比對|無法確認|not verifiable",field(row,"consistency"),re.I):
         return False

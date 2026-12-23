@@ -122,3 +122,50 @@ def test_performance_miss_alone_is_not_a_confirmed_disclosure_defect():
     data = evaluate("T2",quote,[quote],status="明示缺失")
     assert data["findings"]["T2"]["points"] is None
     assert "明示缺失（原文確認）" not in markdown(data)
+
+
+@pytest.mark.parametrize("review,expected",[
+    ("第2頁確認五家子公司，無重大排除項目未說明之情事。",10),
+    ("第2頁查無重大據點未交代之情況。",10),
+    ("第2頁未見遺漏但未說明海外實體。",0),
+    ("第2頁無法核對境外實體。",0),
+    ("第2頁沒有重大異常，仍缺少必要的排除原因。",0),
+])
+def test_review_scope_does_not_override_boundary(review,expected):
+    data = evaluate("D1",INTRO,[INTRO],review=review)
+    assert data["covered"] == expected
+    assert data["findings"]["D1"]["status"] == ("充分" if expected else "證據不足")
+
+
+def emissions_case(other):
+    pages = ReportPages()
+    quote = "2025年母公司範疇一排放18,253.1898公噸CO2e，範疇二排放578,527.4177公噸CO2e。"
+    pages.extend([INTRO,quote,"範疇一 + 二碳排放較基準年減少幅度\n2025 成果 2030 目標\n24.49% 50%"])
+    pages.emissions = [(2025,n,scope,parent,child)
+                       for n,b in [(2,"68,703.3183"),(3,other)]
+                       for scope,parent,child in [("範疇一","18,253.1898","2"),("範疇二","578,527.4177",b)]]
+    wrong = "母公司18,253.1898公噸，子公司578,527.4177公噸。"
+    row = dict(id="E1",criterion=CRITERIA["E1"],status="充分",page=2,quote=quote,
+               reason=wrong+"揭露範疇一與範疇二。",basis="已比對排放明細",review="第2頁已列單位",consistency="兩表完全一致")
+    return assessment(dict(type="永續報告書",summary="2025年度永續報告書。"+wrong+"減量24.49%，達成50%目標。",
+                           checks=[row]),pages,{},require_ids=True)
+
+
+def test_emissions_and_future_target_are_not_model_prose():
+    data = emissions_case("68,703.3138")
+    report = markdown(data)
+    assert "兩表完全一致" not in report and "兩表仍待核對" in report
+    assert "子公司578,527" not in report and "達成50%" not in report
+    for term in ("母公司範疇一 18,253.1898、範疇二 578,527.4177","596,780.6075","2030 目標 50%","25.51 個百分點","未到期","0.0045 tCO2e"):
+        assert term in data["summary"] and term in report
+    assert data["findings"]["E1"]["points"] is not None
+    assert emissions_case("68,703.0000")["findings"]["E1"]["points"] is None
+
+
+def test_small_difference_needs_both_relative_and_absolute_checks():
+    from sustainability.pdf_tables import parent_emissions
+    pages = ReportPages()
+    pages.emissions = [(2025,1,"範疇一","3","0.005"),(2025,2,"範疇一","3","0.001"),
+                       (2025,1,"範疇二","5","2"),(2025,2,"範疇二","6","2")]
+    assert "E1" in table_findings(pages,[],2025)[1]
+    assert not parent_emissions(pages,2025)
