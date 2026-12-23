@@ -73,6 +73,7 @@ def test_pdf_upload_to_download(monkeypatch):
         app.checkbox[0].check().run()
         app.button[0].click().run()
         assert not app.exception and not app.error
+        assert client.call_args.kwargs["api_key"] == "offline-test"
         generate.assert_called_once()
         request = generate.call_args.kwargs
         assert request["contents"][0].startswith((entry.parent/"pdf_prompt.txt").read_text("utf8"))

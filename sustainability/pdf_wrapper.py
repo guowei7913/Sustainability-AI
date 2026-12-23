@@ -1,5 +1,7 @@
 """單次 Gemini PDF 分析；Python 驗證引用並計算自訂分數。"""
 import json
+import logging
+from time import monotonic
 import hashlib
 import subprocess
 import re
@@ -12,6 +14,7 @@ from pathlib import Path
 import pypdfium2 as pdfium
 from google import genai
 from google.genai import types
+from pydantic import ValidationError
 
 from .catalog import sources
 from .pdf_evidence import log_counts, resolve, response_schema
@@ -393,27 +396,93 @@ def render(reply, original, registry, *, dashboard=None, require_ids=False):
     return markdown(data)
 
 
+def _prepare_prompt():
+    registry={f"S{i}":r for i,r in enumerate(sources(),1)}
+    context={k:{f:r.get(f) for f in ("title","section","version","audience","obligation","published","effective","evidence")} for k,r in registry.items()}
+    for rule in rules():
+        for source_id, source in registry.items():
+            if source["url"] == rule.url:
+                context[source_id].setdefault("requirements",{})[rule.id] = [rule.article,rule.method,rule.effective]
+    prompt=(ROOT/"pdf_prompt.txt").read_text("utf8")+"\n"+json.dumps({"永續子項代碼":CRITERIA,"量表":RUBRICS,"官方來源":context},ensure_ascii=False)
+    return prompt, registry
+
+
+def _failure(exc, stage, code):
+    # 僅比對已知錯誤，不將 SDK 原文、請求或回覆寫入日誌。
+    if code in (401,403) or (code == 400 and re.search(
+            r"API_KEY_INVALID|API key not valid|invalid api key", str(exc), re.I)):
+        return "AUTH", "分析服務憑證無效或權限不足，請通知管理者。"
+    if code == 429:
+        return "HTTP429", "已達請求頻率或免費額度上限，請稍後再試。"
+    if code == 503:
+        return "HTTP503", "分析服務暫時無法使用，請稍後再試。"
+    if code in (408,504) or isinstance(exc, TimeoutError) or any(
+            cls.__name__ == "TimeoutException" and cls.__module__.split(".")[0] in ("httpx","httpx2")
+            for cls in type(exc).__mro__):
+        return "TIMEOUT", "分析請求逾時，未取得完整結果。"
+    if code == 400 and "schema" in str(exc).lower():
+        return "REQUEST_SCHEMA", "分析服務未接受指定的回覆格式。"
+    if code:
+        return f"HTTP{code}", "分析服務未能完成請求。"
+    if isinstance(exc, json.JSONDecodeError):
+        return "JSON", "分析回覆無法解析為 JSON。"
+    if isinstance(exc, ValidationError) or stage == "schema":
+        return "SCHEMA", "分析資料結構未通過驗證。"
+    return "INTERNAL", "分析程式發生內部錯誤，請通知管理者。"
+
+
 def analyze_pdf(data,key, *, dashboard=None):
     if not key:
         raise ValueError("尚未設定分析服務金鑰。")
     original=pages(data)
-    registry={f"S{i}":r for i,r in enumerate(sources(),1)}
-    context={k:{f:r.get(f) for f in ("title","section","version","audience","obligation","published","effective","evidence")} for k,r in registry.items()}
-    for rule in rules():
-        for key, source in registry.items():
-            if source["url"] == rule.url:
-                context[key].setdefault("requirements",{})[rule.id] = [rule.article,rule.method,rule.effective]
-    prompt=(ROOT/"pdf_prompt.txt").read_text("utf8")+"\n"+json.dumps({"永續子項代碼":CRITERIA,"量表":RUBRICS,"官方來源":context},ensure_ascii=False)
+    start = monotonic()
+    stats = {"pages":len(original), "pdf_bytes":len(data)}
+    stage = "prepare"
+    failure = None
     try:
+        prompt, registry = _prepare_prompt()
+        schema = response_schema()
+        stats.update(prompt_bytes=len(prompt.encode()), schema_bytes=len(json.dumps(schema).encode()))
+        stage = "request"
         with genai.Client(api_key=key,vertexai=False,http_options=types.HttpOptions(
                 timeout=90000,retry_options=types.HttpRetryOptions(attempts=1))) as client:
             response=client.models.generate_content(model=MODEL,contents=[prompt,types.Part.from_bytes(data=data,mime_type="application/pdf")],
                 config=types.GenerateContentConfig(temperature=0,response_mime_type="application/json",
-                    response_json_schema=response_schema(),max_output_tokens=16384))
-            if not response.candidates or response.candidates[0].finish_reason != types.FinishReason.STOP:
-                raise ValueError("模型未完成文件分析。")
-            reply=json.loads(response.text)
+                    response_json_schema=schema,max_output_tokens=16384))
+        stage = "response"
+        usage = getattr(response, "usage_metadata", None)
+        for name in ("prompt_token_count","candidates_token_count","thoughts_token_count","total_token_count"):
+            value = getattr(usage, name, None)
+            if type(value) is int:
+                stats[name] = value
+        reason = response.candidates[0].finish_reason if response.candidates else None
+        stats["finish"] = next((r.name for r in types.FinishReason if r == reason), "UNKNOWN")
+        if reason == types.FinishReason.MAX_TOKENS:
+            failure = "TRUNCATED", "分析輸出達長度上限，報告遭截斷。"
+        elif not response.candidates:
+            failure = "NO_RESULT", "分析服務未傳回候選結果。"
+        elif reason != types.FinishReason.STOP:
+            failure = "INCOMPLETE", "分析服務提前停止，報告未完成。"
+        else:
+            text = response.text
+            if not text or not text.strip():
+                failure = "EMPTY", "分析回覆沒有文字內容。"
+            else:
+                stage = "json"
+                reply = json.loads(text)
+                stage = "schema"
+                # 保留缺項報告，拒絕無法辨識的分類與錯誤的評分容器。
+                if not isinstance(reply, dict) or reply.get("type") not in (*RUBRICS, "不相關") or (
+                        reply["type"] != "不相關" and not isinstance(reply.get("checks", []), list)):
+                    raise ValueError
+                stage = "render"
+                return render(reply,original,registry,dashboard=dashboard,require_ids=True)
     except Exception as e:
-        code=getattr(e,"code",None)
-        raise ValueError({429:"免費額度已滿，請稍後再試。",503:"分析服務暫時無法使用。",403:"分析服務尚未取得使用權限。"}.get(code,"分析逾時、回覆無效或服務不可用。")) from None
-    return render(reply,original,registry,dashboard=dashboard,require_ids=True)
+        code = getattr(e,"code",None)
+        if type(code) is int and 400 <= code <= 599:
+            stats["http"] = code
+        failure = _failure(e,stage,stats.get("http"))
+    tag, message = failure
+    logging.getLogger(__name__).warning("PDF failure %s stage=%s ms=%d %s",
+        tag,stage,int((monotonic()-start)*1000),stats)
+    raise ValueError(f"{message}（{tag}）") from None
