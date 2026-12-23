@@ -25,6 +25,7 @@ def setting(name):
 
 
 st.set_page_config(page_title="Sustainability AI｜PDF 評估")
+st.html("sustainability/style.css")
 st.title("Sustainability AI")
 st.write("上傳公開永續報告或溫室氣體盤查 PDF，查看揭露品質分數、原文證據與改善建議。此入口僅支援 PDF。")
 upload=st.file_uploader("選擇 PDF（最多 24 MiB、500 頁）",type=["pdf"],max_upload_size=24)

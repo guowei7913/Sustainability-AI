@@ -4,33 +4,53 @@ from math import cos, sin, tau
 import streamlit as st
 
 
-def radar(categories):
-    # 僅繪製固定量表名稱與本機換算的百分比，缺值留空。
+def radar_svg(categories):
+    """以原始軸序繪圖，只有兩端皆有值的邊才能構成扇區。"""
     def point(index, radius):
         angle = tau * index / len(categories)
-        return 210 + radius * sin(angle), 150 - radius * cos(angle)
+        return f"{230 + radius * sin(angle):.2f},{183 - radius * cos(angle):.2f}"
 
-    def polygon(radius):
-        return " ".join(f"{x},{y}" for x, y in
-                        (point(i, radius) for i in range(len(categories))))
-
-    grid = [f'<polygon points="{polygon(r)}" fill="none" stroke="#c9ddd4"/>'
-            for r in (25, 50, 75, 100)]
-    labels, dots, points = [], [], []
+    grid, labels, dots, areas, edges = [], [], [], [], []
+    points = []
+    for radius in (28, 56, 84, 112):
+        ring = " ".join(point(i, radius) for i in range(len(categories)))
+        grid.append(f'<polygon points="{ring}" fill="none" stroke="#bed6cb"/>')
     for i, (name, percent, _, _) in enumerate(categories):
-        x, y = point(i, 100)
-        grid.append(f'<line x1="210" y1="150" x2="{x}" y2="{y}" stroke="#c9ddd4"/>')
-        x, y = point(i, 130)
-        labels.append(f'<text x="{x}" y="{y}" text-anchor="middle" fill="#174c39" font-size="14">{name}</text>')
+        x, y = point(i, 112).split(",")
+        grid.append(f'<line x1="230" y1="183" x2="{x}" y2="{y}" stroke="#d2e2da"/>')
+        x, y = point(i, 152).split(",")
+        value = "—" if percent is None else f"{percent:g}%"
+        labels.append(f'<text x="{x}" y="{y}" text-anchor="middle" fill="#123D32" font-size="16">'
+                      f'{name}<tspan x="{x}" dy="21" font-weight="bold">{value}</tspan></text>')
         if percent is None:
+            points.append(None)
             continue
-        x, y = point(i, percent)
-        points.append(f"{x},{y}")
-        dots.append(f'<circle cx="{x}" cy="{y}" r="4" fill="#146148"/>')
-    if len(points) == len(categories):
-        grid.append(f'<polygon points="{" ".join(points)}" stroke="#17634d" stroke-width="2" fill="#26986c" fill-opacity=".18"/>')
-    st.image('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 300" role="img" aria-label="各類暫評百分比雷達圖">'
-             + "".join(grid + labels + dots) + "</svg>", width="stretch")
+        pos = point(i, percent * 1.12)
+        points.append(pos)
+        x, y = pos.split(",")
+        dots.append(f'<circle cx="{x}" cy="{y}" r="5" fill="#19765B" stroke="white" stroke-width="2"/>')
+    if all(points):
+        areas.append(f'<polygon points="{" ".join(points)}" stroke="#19765B" stroke-width="3"/>')
+    else:
+        for i, end in enumerate(points):
+            start = points[i-1]
+            if start and end:
+                areas.append(f'<polygon points="230,183 {start} {end}"/>')
+                edges.append(f'<polyline points="{start} {end}" fill="none" stroke="#19765B" stroke-width="3"/>')
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 366" role="img" aria-label="各類暫評百分比雷達圖">'
+            + "".join(grid) + '<g fill="#17976e" fill-opacity=".24">' + "".join(areas)
+            + "</g>" + "".join(edges + dots + labels) + "</svg>")
+
+
+def coverage_bar(matched, covered, cap):
+    segments = [("相符", matched, "#19765B"), ("未核實", covered-matched, "#bf7823"),
+                ("待評", cap-covered, "#bacbc4")]
+    bars = "".join(f'<span style="width:{100*weight/cap}%;background:{color}"></span>'
+                   for _, weight, color in segments if weight)
+    legend = "".join(f'<span><span style="color:{color}">■</span> {name} {weight:g}</span>'
+                     for name, weight, color in segments)
+    st.html(f'<div style="display:flex;height:10px;border-radius:6px;overflow:hidden">{bars}</div>'
+            f'<div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:.92rem">{legend}</div>')
 
 
 def show_dashboard(data):
@@ -40,17 +60,24 @@ def show_dashboard(data):
     st.subheader(profile["公司"].replace("[", "［").replace("<", "＜"))
     score = data["score"]
     matched, cap = data["matched"], data["applicable"]
+    covered = data["covered"]
     left, right = st.columns(2)
-    with left.container(border=True):
-        st.metric("AI 暫評", "保留總分" if score is None else f"{score:.1f} / 100")
-        if score is not None:
+    with left.container(border=True, height="stretch"):
+        if score is None:
+            subtotal = f'{data["earned"].normalize():f} / {covered.normalize():f}' if covered else "尚無可計分項目"
+            st.metric("AI 暫評 · 已評小計", subtotal)
+            if covered:
+                st.progress(float(data["earned"] / covered))
+            st.caption(f"總分待確認，尚有 {cap-covered:g} 權重未評。" if cap else "無適用項目。")
+        else:
+            st.metric("AI 暫評", f"{score:.1f} / 100")
             st.progress(score / 100)
-        st.caption(f'已評權重 {data["covered"]:g} / {cap:g}')
-    with right.container(border=True):
+            st.caption(f"已評權重 {covered:g} / {cap:g}")
+    with right.container(border=True, height="stretch"):
         st.metric("原文核對相符權重", f"{matched:g} / {cap:g}" if cap else "不適用")
         if cap:
-            st.progress(float(matched / cap))
-        st.caption("僅核對引文與指定頁文字，數據與判讀仍需查證。")
+            coverage_bar(matched, covered, cap)
+        st.caption("文字相符僅代表引文出現在指定頁面。")
     if matched < data["covered"]:
         st.warning(f'暫評含 {data["covered"]-matched:g} 權重的未核實佐證，請對照原始 PDF。')
     if data["conflicts"]:
@@ -73,11 +100,15 @@ def show_dashboard(data):
             else:
                 bars.progress(percent / 100, text=f"{name}　{percent:g}%")
         with chart:
-            radar(categories)
-        st.caption("各類得分 ÷ 適用配分。雷達圖每圈 25%，未完成或不適用的類別留空，僅在各類皆有分數時連線。")
+            st.image(radar_svg(categories), width="stretch")
+        st.caption("各類得分 ÷ 適用配分。雷達圖每圈 25%，未完成或不適用的類別留空，只連接相鄰且有分數的類別。")
     for _, _, detail, lines in categories:
         with st.expander(detail):
-            st.text("\n".join(lines))
+            for line in lines:
+                if line.startswith("  - 佐證："):
+                    st.text("▏" + line[4:])
+                else:
+                    st.text(line.removeprefix("- ").removeprefix("  - "))
     if data["extra"]:
         with st.expander("未納入計分的分析"):
             st.text("\n".join(data["extra"]))
@@ -86,6 +117,7 @@ def show_dashboard(data):
     with st.expander("改善建議"):
         st.text("\n\n".join(data["actions"]) or "本次未提供具體建議。")
     with st.expander("台灣與國際規範比較"):
+        st.caption("請依報導年度核對當時有效的條文。後續修訂僅供改善參考，提及準則本身無法證明合規。")
         if not data["comparisons"]:
             st.text("缺乏可核對的比較資料。")
         for explanation, source in data["comparisons"]:
@@ -97,3 +129,4 @@ def show_dashboard(data):
                 st.caption("官方來源無法核對，法規解讀待確認。")
     with st.expander("評估限制"):
         st.text(data["limits"])
+        st.caption("請對照原頁確認亂碼與數值單位。用水體積與重量須有換算依據，分組平均時數須按各組人數加權，不能直接相加。報告書確信與溫室氣體盤查查驗須分別核對範圍。")

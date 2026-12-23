@@ -1,0 +1,70 @@
+.stApp {
+    font-family: "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+.stMain .block-container {
+    max-width: 66rem;
+    padding: 4rem 2rem 3rem;
+}
+.stMain :is(h1,h2,h3) {
+    color: #123D32;
+    font-family: inherit;
+    line-height: 1.35;
+    letter-spacing: -.015em;
+    padding: .25rem 0;
+}
+.stMain h1 {font-size: clamp(1.65rem,4vw,2rem); font-weight: 750}
+.stMain h2 {font-size: 1.42rem}
+.stMain h3 {font-size: 1.2rem}
+.stMain p, .stMain [data-testid="stText"] {
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+    font-family: inherit;
+}
+.stMain [data-testid="stText"] {font-size: 1rem}
+.stMain [data-testid="stCaptionContainer"] p {color: #4b655b; font-size: .91rem}
+.stMain [data-testid="stFileUploaderDropzone"] {
+    border: 1.5px dashed #619781;
+    border-radius: 16px;
+    background: #E7F1EC;
+    padding: 1.6rem;
+    gap: .75rem;
+    flex-wrap: wrap;
+}
+.stMain :is(details,[data-testid="stVerticalBlockBorderWrapper"],[data-testid="stTable"],[data-testid="stDataFrame"]),
+.stMain [data-testid="stVerticalBlock"][data-border="true"] {
+    border: 1px solid #d5e4dc;
+    border-radius: 14px;
+    background: white;
+    box-shadow: 0 3px 10px #123d3206;
+}
+.stMain details summary {color: #123D32; padding: .85rem 1rem}
+.stMain details summary p {font-weight: 600}
+.stMain details[open] summary {border-bottom: 1px solid #e1ebe6}
+.stMain [data-testid="stExpanderDetails"] {padding: 1rem 1.15rem}
+.stMain :is(button[kind],.stLinkButton a) {
+    border-radius: 10px;
+    min-height: 2.75rem;
+    padding-inline: 1.15rem;
+}
+.stMain :is(.stDownloadButton button,.stLinkButton a) {
+    background: white;
+    color: #123D32;
+    border-color: #82aa99;
+}
+.stMain button[kind="primary"]:enabled {background: #123D32; border-color:#123D32}
+.stMain button[kind="primary"]:enabled:hover {background:#19765B}
+.stMain :is(.stCheckbox,.stSpinner) {color:#123D32; line-height:1.6}
+.stMain [data-testid="stMetric"] {background:white; border-radius:12px}
+.stMain [data-testid="stMetricValue"] {font-size:clamp(1.45rem,3vw,2rem);color:#123D32;font-weight:650}
+.stMain [data-testid="stMetricLabel"] p {font-weight:600}
+.stMain [data-testid="stAlertContainer"] {border-radius:12px}
+.stMain [data-testid="stProgress"] p {font-weight:500;color:#123D32}
+.stMain th {background:#E7F1EC;color:#123D32}
+.stMain footer {color:#4b655b}
+@media (max-width: 640px) {
+    .stMain .block-container {padding:3.6rem 1rem 2rem}
+    .stMain [data-testid="stFileUploaderDropzone"] {padding:1rem}
+    .stMain [data-testid="stExpanderDetails"] {padding:.85rem}
+    .stMain :is(.stButton,.stDownloadButton,.stButton button,.stDownloadButton button) {width:100%}
+}

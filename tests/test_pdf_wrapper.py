@@ -5,6 +5,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from sustainability.pdf_wrapper import REPORT, INVENTORY, render, analyze_pdf
+from sustainability.pdf_dashboard import radar_svg
 
 
 @pytest.mark.parametrize("kind,rubric",[("永續報告書",REPORT),("溫室氣體盤查",INVENTORY)])
@@ -81,9 +82,20 @@ def test_dashboard_separates_score_from_matches_and_withholds_conflicts():
     )
     app.session_state.data = data
     app.run()
-    assert not app.exception and len(app.get("progress")) == 8
+    assert not app.exception and len(app.get("progress")) == 7
+    bar = app.get("html")[0].proto.body
+    assert "相符 25" in bar and "未核實 75" in bar and "待評 0" in bar
+    full = radar_svg(data["categories"])
+    assert full.count("<polygon") == 5 and full.count("100%") == 6
     assert app.get("link_button")[0].proto.url in report
     rows[2]["conflict"] = "內文 150 MWh 與附表 180 MWh 不一致"
     report = render(reply, [quote], {}, dashboard=data)
     assert data["score"] is None and data["categories"][1][1] is None
     assert not data["kpis"] and rows[2]["conflict"] in report
+    assert data["earned"] == data["covered"] == 85
+    partial = radar_svg(data["categories"])
+    assert partial.count("<polyline") == 4 and partial.count("<circle") == 5
+    app.session_state.data = data
+    app.run()
+    assert not app.exception and app.metric[0].value == "85 / 85"
+    assert "待評 15" in app.get("html")[0].proto.body

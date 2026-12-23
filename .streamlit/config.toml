@@ -10,7 +10,7 @@ toolbarMode = "viewer"
 showErrorDetails = "none"
 
 [theme]
-primaryColor = "#17634D"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F0F5F2"
-textColor = "#19362F"
+primaryColor = "#19765B"
+backgroundColor = "#F7F9F8"
+secondaryBackgroundColor = "#E7F1EC"
+textColor = "#263B34"

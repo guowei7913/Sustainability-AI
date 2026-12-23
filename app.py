@@ -8,13 +8,7 @@ from sustainability.reports import export, snapshot
 from sustainability.worker import run
 
 st.set_page_config(page_title="Sustainability AI｜企業永續與碳管理分析平台", layout="centered")
-st.markdown("""<style>
-.stApp {background:linear-gradient(155deg,#edf5ee 0%,#fff 36rem)}
-.block-container {max-width:58rem;padding-top:3.2rem}
-h1,h2,h3 {color:#164c3f;letter-spacing:-.025em}
-[data-testid="stFileUploaderDropzone"] {background:#fff;border:1px dashed #648e74;border-radius:1rem}
-@media(max-width:600px){.block-container{padding:1.4rem 1rem} h1{font-size:2.4rem}}
-</style>""", unsafe_allow_html=True)
+st.html("sustainability/style.css")
 st.title("Sustainability AI")
 st.caption("企業永續與碳管理分析平台")
 try:

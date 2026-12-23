@@ -174,7 +174,7 @@ def render(reply, original, registry, *, dashboard=None):
                 lines.append(f"  - 改善建議：{field(row,'advice')}")
 
     extra = lines[extra_start:]
-    total = "保留總分"
+    total = f"已評小計 {earned:g}／{covered:g}，保留總分待確認" if covered else "尚無可計分項目，保留總分"
     score = None
     if applicable and covered == applicable:
         score = float(earned*100/applicable)
@@ -218,7 +218,7 @@ def render(reply, original, registry, *, dashboard=None):
                 and not conflicts):
             kpis.append((label,value,metric["page"]))
     if dashboard is not None:
-        dashboard.update(kind=kind, profile=profile, basic=basic, score=score, covered=covered,
+        dashboard.update(kind=kind, profile=profile, basic=basic, score=score, covered=covered, earned=earned,
                          matched=matched_weight, applicable=applicable, categories=categories,
                          summary=summary, gaps=gaps, actions=actions, conflicts=conflicts,
                          comparisons=comparison_details, extra=extra,
