@@ -39,10 +39,21 @@ def report_facts(pages, year, profile):
                r"(?:新竹|苗栗|彰化|南投|雲林|嘉義|基隆|宜蘭|花蓮|屏東|澎湖|金門|連江|[臺台][東北中南]|桃園|新北|高雄)[市縣]")
     if "總部" in facts and re.match(tw_city,facts["總部"]):
         facts["所在地"],locations["所在地"] = "台灣",locations["總部"]
+    # 同一報導者的明示總部及上市身分，不採用廠區或聯絡地址作為總部。
+    issuer = re.escape(re.sub(r"股份有限公司$","",facts.get("公司","")))
+    if issuer and not facts.get("總部"):
+        find("總部",rf"本報告書?主要涵蓋{issuer}在([臺台]灣總部)的營運據點")
+        if facts.get("總部") and "所在地" not in facts:
+            facts["所在地"],locations["所在地"] = "台灣",locations["總部"]
     find("產業",r"(?:產業別|所屬產業)[:為]?([\u3400-\u9fff]{1,15}?業)")
     find("規模",r"實收資本額[:為]?((?:新[臺台]幣)?[\d,.]+\s*(?:佰萬|百萬|億|萬|千|仟)?元)")
     find("上市櫃",r"(?:本公司(?:目前)?(?:為|係)|股票代碼:[臺台]灣證交所)(上市|上櫃)(?:公司|股票代號)")
     find("編製依據",r"本報告書?[^。]{0,50}依(?:照|據|循)[臺台]灣證券交易所《上市公司編製與申報永續報告書作業辦法》辦理","上市公司規章")
+    if issuer and facts.get("股票代碼"):
+        code = re.escape(facts["股票代碼"])
+        find("上市櫃",rf"公司簡介{issuer}(?:股份有限公司)?\([臺台]灣(上市|上櫃)公司,股票代(?:碼|號):{code}\)")
+    if "編製依據" not in facts:
+        find("編製依據",r"本報告書?[^。]{0,25}依(?:據|循)[^。]{0,155}[臺台]灣證券交易所公告之「上市公司編製與申報永續報告書作業辦法」進行編撰","上市公司規章")
     if pairs and "股票代碼" in facts and "上市櫃" not in facts and len({market for market,_,_ in pairs})==1:
         facts["上市櫃"], locations["上市櫃"] = min((m,n) for m,_,n in pairs)
         facts["推定掛牌"] = True

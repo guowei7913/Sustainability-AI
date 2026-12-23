@@ -219,7 +219,7 @@ def _resolve(row, pages, stats):
     detail += "，模型引文或摘述：" + quote if quote else "，未提供逐字引文"
     if prose and field(row,"quote"):
         detail += "；未定位引文：" + field(row,"quote")
-    usable = bool(quote) or corroborated(field(row,"basis"), numbers, pages)
+    usable = (bool(quote) and any(pages[n-1].strip() for n in numbers)) or corroborated(field(row,"basis"), numbers, pages)
     if not usable:
         detail += "，指定頁未找到足夠對應內容"
     return dict(row,quote=quote), (detail,usable,False)

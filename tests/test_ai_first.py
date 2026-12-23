@@ -1,0 +1,62 @@
+"""離線驗證暫評、原文核對及法規初篩在同一份輸出中保持獨立。"""
+from sustainability.pdf_checks import CRITERIA, projected
+from sustainability.pdf_wrapper import markdown, render
+
+
+def report(pages, **updates):
+    check = dict(id="D1",criterion=CRITERIA["D1"],status="充分",
+                 basis="報導年度、涵蓋實體與例外均有交代。",page=1,quote=pages[0],
+                 reason="列出年度和報告涵蓋範圍。",
+                 review="經檢視期間及排除實體，未發現重大遺漏。",
+                 consistency="與合併財務報告相互呼應。",conflict_status="未發現矛盾")
+    check.update(updates)
+    dashboard = {}
+    output = render(dict(type="永續報告書",checks=[check],summary="董事會每季檢視營運風險。"),
+                    pages,{},dashboard=dashboard,require_ids=True)
+    assert output == markdown(dashboard)
+    assert len(dashboard["screening"]) == 37
+    return dashboard,output
+
+
+def test_review_need_not_repeat_pages_or_verify_external_sources():
+    period = "本報告書主要揭露2025年度（1月1日至12月31日）實績。"
+    scope = "本報告書主要涵蓋範例在台灣總部的營運據點，未包含其他子公司。"
+    pages = [period,"報告範疇\n"+scope,"公司簡介範例（台灣上市公司，股票代碼：1234）"]
+    profile = "關於本報告書範例股份有限公司（以下簡稱範例）"
+    pages[0] = profile+period
+    data,output = report(pages,quote=period,conflict_status="資訊不足",support=[dict(page=2,quote=scope)]*3)
+    assert data["facts"]["所在地"] == "台灣" and data["facts"]["上市櫃"] == "上市"
+    assert data["covered"] == data["sufficient_weight"] == 10
+    assert "外部原件未查閱" in output and "相互呼應" not in output
+    assert len(data["findings"]["D1"]["references"]) == 1
+    assert "本機核對：原文相符" in output
+
+
+def test_located_chart_support_is_provisional_only():
+    primary = "2025年報告期間為一至十二月。"
+    support = dict(page=2,quote="圖表摘述：組織範圍涵蓋母公司及三家子公司。")
+    data,output = report([primary,"合併範圍圖：母公司與子公司"],support=[support])
+    assert data["earned"] == 10 and data["sufficient_weight"] == 0
+    assert "部分相符" in output and "未獨立核實" in output
+    assert not report([primary,"圖表"],support=[dict(support,page=99)])[0]["covered"]
+    assert not report([primary,"圖表"],support=[support],status="證據不足")[0]["covered"]
+
+
+def test_achievement_not_projection_and_negative_results_not_penalized():
+    actual = "客訴處理目標完成時間(5個工作日)達成率99%"
+    assert not projected(actual)
+    assert projected("預計客訴處理目標達成率99%")
+    advice = "客服主管每月追蹤逾期工單，按受理日重算五日內完成率。"
+    data,output = report([actual],id="T2",criterion=CRITERIA["T2"],reason="已揭露達成率，缺少差距處理說明。",
+                         status="部分",basis="以客訴工單時限為指標。",advice=advice,
+                         review="揭露限制｜第1頁有時限和達成率，未列逾期原因。")
+    assert any("逾期原因" in line and advice in line and line in output for line in data["priorities"])
+    assert data["earned"] == 2.5 and not data["conflicts"] and advice in output
+
+
+def test_local_findings_preserve_unrelated_ai_summary():
+    intro = "本報告書資訊揭露期間為2025年度（1月1日至12月31日），範疇涵蓋母公司。"
+    data,output = report([intro,"2025年度稅後虧損新臺幣3億元。"])
+    assert "董事會每季檢視營運風險" in data["summary"]
+    assert "稅後虧損" in data["summary"] and "請財務" in output
+    assert data["earned"] == 10

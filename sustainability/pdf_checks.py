@@ -277,6 +277,18 @@ def conflict_state(row):
     return ("資訊不足" if state=="資訊不足" or not clear else "未發現矛盾"), ""
 
 
+def projected(text):
+    """達成率是實績欄的比率，不是目標值。預估、未來期限及目標欄仍須排除。"""
+    if not FUTURE.search(text):
+        return False
+    if re.search(r"預計|預估|預期|規劃|將於|可望|預測|目標值|projected|expected|will\b",text,re.I):
+        return True
+    if re.search(r"達(?:成|標)率\s*[:為達]?\s*\d+(?:\.\d+)?\s*%",normalize(text)):
+        return bool(re.search(r"短期目標|中期目標|長期目標|承諾|未來|目標達成率|達成率目標",text)
+                    and not re.search(r"實際|實績|已達",text))
+    return not re.search(r"實際|已達|實績|已完成|actual|achieved",text,re.I)
+
+
 def check_claim(row, criterion, warnings):
     reason, quote = field(row,"reason"), field(row,"quote")
     if criterion == "進度與差距處理" and re.search(r"碳費情境|風險情境|情境下|財務影響|scenario|projected financial",quote,re.I):
@@ -288,7 +300,7 @@ def check_claim(row, criterion, warnings):
                 or "水量" in warning and re.search(r"[取用耗]水量",reason+quote)):
             return warning
     if criterion in ("排放績效與單位","環境措施與量化結果","量化成果與比較","進度與差距處理"):
-        if FUTURE.search(quote) and not re.search(r"實際|已達|實績|已完成|actual|achieved",quote,re.I):
+        if projected(quote):
             return "佐證為目標、承諾或預估，實績待核對"
     if criterion == "跨期可比性與查驗範圍" and re.search(r"14064|盤查查驗",quote) and re.search(r"報告書.{0,5}(?:取得|通過|獲得)",reason):
         return "盤查查驗不能證明整份永續報告已取得確信"
@@ -322,34 +334,21 @@ def unresolved_gap(review):
     return bool(re.search(r"仍缺",review))
 
 
-def full_support(row, code, matched):
-    """充分須有實質依據及交叉核對；逐字相符另計權重。"""
+def full_support(row, code, quotes):
+    """查驗暫評是否有實質說明。定位由引文處理，不再從檢視文字猜測頁碼。"""
     basis, review = field(row,"basis"), field(row,"review")
-    if not basis or not field(row,"consistency"):
+    if not basis or not quotes or ("review" in row and not review) or unresolved_gap(review):
         return False
-    quote = field(row,"quote") or basis
-    if not matched and (len(normalize(basis)) < 12 or len(normalize(quote)) < 8):
+    if re.search(r"僅提及|無法核對|未能比對|無法確認|not verifiable", field(row,"consistency"), re.I):
         return False
-    if "review" in row:
-        if not re.search(r"第\s*\d+|頁|表|註|附錄|p\.\s*\d+",review,re.I):
-            return False
-        if unresolved_gap(review):
-            return False
-    if re.search(r"僅提及|無法核對|未能比對|無法確認|not verifiable",field(row,"consistency"),re.I):
+    if not any(len(normalize(q)) >= 6 and not re.fullmatch(
+            r"(?:本公司)?(?:重視|關注|提及|揭露).{0,12}[。.]?",q) for q in quotes):
         return False
     if code in ("E1","E2","S2","T1"):
-        numbers = re.findall(r"(?<![\dA-Za-z])\d+(?:[.,]\d+)*(?!\d)",quote)
+        numbers = re.findall(r"(?<![\dA-Za-z])\d+(?:[.,]\d+)*(?!\d)", "；".join(quotes))
         if not any(not re.fullmatch(r"(?:19|20)\d{2}", n) for n in numbers):
             return False
-    if code == "E1":
-        return bool(re.search(r"公噸|噸|公斤|tonnes?|(?:kg|t|mt)\s*CO[2₂]",quote,re.I))
-    if code == "D1":
-        return bool(re.search(r"(?:19|20)\d{2}|FY\d{2}",quote,re.I))
-    if code == "T1" and not matched and not re.search(r"基準|基期|baseline|base year",basis,re.I):
-        return False
-    if code == "Q2" and not matched and not re.search(r"排除|未涵蓋|限於|標的清單|附表|exclude|selected",basis+review,re.I):
-        return False
-    return not re.fullmatch(r"(?:本公司)?(?:重視|關注|提及|揭露).{0,12}[。.]?",quote)
+    return True
 
 
 def applicability(source, year):

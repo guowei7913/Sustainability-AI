@@ -1,7 +1,7 @@
 """逐項核對引文能支持的內容，與字串匹配及模型判讀分開。"""
 import re
 
-from .pdf_checks import FUTURE, field, normalize
+from .pdf_checks import projected, field, normalize
 
 
 # 以實際引文核對，不以模型自行填寫的證據用途代替原文。
@@ -18,7 +18,7 @@ FACETS = {
     "S2": (("量化結果", r"\d[\d,.]*\s*(?:%|人|小時|件|hours|employees)|(?:比率|頻率|rate)\s*[\d.]+"),
            ("比較依據",r"較|去年|相較|同期|增加|升至|降至|降低|減少|比較|20\d\d.{1,40}20\d\d|compared|versus|increase|decrease")),
     "G1": (("監督主體",r"董事|委員會|執行長|board|committee"),("具體職責",r"審議|監督|核准|負責|督導|職責|oversight|oversee|approv")),
-    "G2": (("執行紀錄",r"次|件|完成|紀錄|執行|召開|meetings?|record|completed"),("後續追蹤",r"追蹤|改善|複查|矯正|結案|follow.up|remediat|corrective")),
+    "G2": (("執行紀錄",r"次|件|完成|紀錄|執行|召開|20\d\d年內部稽核|meetings?|record|completed"),("後續追蹤",r"追蹤|改善|複查|矯正|結案|follow.up|remediat|corrective")),
     "T1": (("基準值",r"(?:基準|基期|baseline|base year).{0,35}\d|20\d\d年為\s*\d"),
            ("期限與目標",r"20\d{2}.{0,35}(?:%|淨零|目標|降至|減量|net zero|target)|(?:目標|target).{0,35}20\d\d")),
     "T2": (("當期進度",r"達成率|實績|已完成|未達|達標|達成情形|progress|achieved|missed"),
@@ -48,7 +48,7 @@ TASKS = {
 def missing_facets(code, quotes, reason):
     texts = [normalize(q) for q in quotes if q]
     if code in ("E2","S2"):
-        texts = [q for q in texts if not FUTURE.search(q) or re.search(r"實際|實測|actual",q,re.I)]
+        texts = [q for q in texts if not projected(q)]
     missing = [label for label, pattern in FACETS.get(code,())
                if not any(re.search(pattern,q,re.I) for q in texts)]
     if code == "E1":
@@ -63,20 +63,21 @@ def recommendation(code, advice, status, confirmed, missing):
     if code not in TASKS:
         return advice
     label = "已證實缺失補正" if confirmed else ("選擇性改善" if status=="充分" and not missing else "補證與核對")
-    if (not re.search(r"核對|勾稽|重算|比對|驗收|抽查|對帳|查核",advice)
-            or not re.search(r"職能|部門|部|組|單位|主管|人員|團隊|委員會",advice)
-            or not re.search(r"紀錄|清單|名單|欄位|明細|差額|表|數值|發票|原始|台帳|決議|數據|筆",advice)):
+    if len(advice.strip()) < 12 or not re.search(r"核對|勾稽|重算|比對|驗收|抽查|對帳|查核|列示|補列|追蹤|驗證|揭露|說明|明細|清單|每季|每年",advice):
         owner = {"D":"永續報告編製","E":"環境管理","S":"人力資源","G":"公司治理","T":"目標管理","Q":"資料管理"}[code[0]]
-        advice = f"建議由{owner}職能{TASKS[code]}，將每筆差異標明原因與處理狀態。"
+        advice = f"建議由{owner}職能{TASKS[code]}，記錄核對結果。"
     return f"{advice}（{label}）"
+
+
+EXTERNAL_LIMIT = "外部原件未查閱，僅能核對本份 PDF，對外一致性待確認。"
 
 
 def qualify(text):
     """本流程僅讀取上傳文件，不能替外部比對背書。"""
-    external = r"年報|財務報表|財報|觀測站|政府資料庫|官方|外部資料|主管機關網站|annual report|database|financial statements|government|external sources"
-    claim = r"一致|吻合|相符|比對|核實|確認|查閱|查證|核對|查詢|verified|consistent|matched|checked|inspected|confirmed"
+    external = r"年報|財務報表|財務報告|財報|會計師確信報告附表|歷史公佈資料|觀測站|政府資料庫|官方|外部資料|主管機關網站|annual report|database|financial statements|government|external sources"
+    claim = r"一致|吻合|相符|比對|核實|確認|查閱|查證|核對|查詢|呼應|verified|consistent|matched|checked|inspected|confirmed"
     sentences = re.split(r"(?<=[。！？\n])|(?<=\.)\s+",text)
     for i, sentence in enumerate(sentences):
         if re.search(external,sentence,re.I) and re.search(claim,sentence,re.I):
-            sentences[i] = "外部原件未查閱，僅能核對本份 PDF，對外一致性待確認。"
-    return "".join(sentences)
+            sentences[i] = EXTERNAL_LIMIT
+    return re.sub(r"(?<![不未])符合(?:GRI|SASB|IFRS|法規)(?:要求|規定)", "適用性及符合情形待逐項核實", "".join(sentences))

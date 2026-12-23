@@ -30,12 +30,13 @@ def test_recovered_boundary_drives_final_score():
     assert data["score"] is None
 
 
-def test_reassess_only_location_blocker():
+def test_recovered_location_does_not_override_ai_insufficiency():
     reason = "期間與範圍均有說明，僅因原頁碼無法定位。"
     data = evaluate("D1",INTRO,["其他"],status="證據不足",reason=reason)
     item = data["findings"]["D1"]
-    assert item["model_status"]=="證據不足" and item["status"]=="充分"
-    assert item["points"]==10 and "原定位限制已解除" in markdown(data)
+    assert item["model_status"] == item["status"] == "證據不足"
+    assert item["sufficient"] and data["sufficient_weight"] == 10
+    assert item["points"] is None and "AI 暫評 10／10" not in markdown(data)
     gap = evaluate("D1",INTRO,["其他"],status="證據不足",reason=reason+"另有排除項目未說明。")
     assert not gap["covered"]
 

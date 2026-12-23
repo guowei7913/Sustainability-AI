@@ -22,10 +22,10 @@ from .pdf_rules import report_facts, screening
 from .pdf_metrics import inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
 from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
 from .pdf_evidence import log_counts, resolve, response_schema, short_support
-from .pdf_quality import FACETS, missing_facets, qualify, recommendation
+from .pdf_quality import EXTERNAL_LIMIT, FACETS, missing_facets, qualify, recommendation
 from .compliance import rules, applicability as rule_applicability
 from .pdf_checks import (CRITERIA, FUTURE, applicability, check_claim, normalize,
-                         conflict_state, document_warnings, field, full_support, metadata)
+                         conflict_state, document_warnings, field, full_support, metadata, unresolved_gap)
 
 MODEL = "gemini-3.5-flash-lite"
 INLINE_LIMIT = 24 * 1024**2
@@ -147,7 +147,14 @@ def assessment(reply, original, registry, *, require_ids=False):
     parent = parent_emissions(original, facts.get("報告年度"))
     warnings = document_warnings(original, summary)
     if parent or progress or alerts:
-        summary = ""
+        # 只移除會與本機重算重疊的數值敘述，保留其他分析與建議。
+        summary = "".join(sentence for sentence in re.split(r"(?<=[。！？])", summary)
+                          if not (re.search(r"\d",sentence) and (
+                              parent and re.search(r"範疇|排放|CO[₂2]|(?:母|子)公司\s*[\d,]+(?:\.\d+)?\s*公噸",sentence,re.I)
+                              or progress and re.search(r"達標|達成|目標|減量|減少",sentence)
+                              or alerts and re.search(r"敬業度|女性主管|離職率|範疇三|虧損|分配之經濟價值",sentence))))
+    if summary.strip() and summary.strip() not in ("未提供摘要。","未提供摘要","無"):
+        summary = "AI 判讀，細節請依原頁核實。\n" + summary
     if corrections:
         summary = "\n".join(corrections+[summary])
     if any("分母待核實" in note for note in table_notes):
@@ -163,6 +170,7 @@ def assessment(reply, original, registry, *, require_ids=False):
     conflicts = list(dict.fromkeys(note for issue in discrepancies.values() for note in issue.splitlines()))
     comparison_details = []
     highlights = []
+    ai_priorities = []
     if warnings:
         summary = "數據待查：" + " ".join(warnings) + "\n" + summary
     earned = covered = matched_weight = Decimal(0)
@@ -234,33 +242,43 @@ def assessment(reply, original, registry, *, require_ids=False):
                 support.append(dict(boundary,purpose="原始 PDF 的報告範圍與例外"))
             if with_ids:
                 support.extend(short_support(code,row,index,facts.get("報告年度")))
+            # 有效頁碼的 AI 摘述可供暫評，只有原文相符者才進入本機證據統計。
+            primary = quote or field(row,"basis")
+            provided = [primary] if located and primary else []
+            verified_quotes = [quote] if matched else []
+            seen = {normalize(quote)} if located else set()
             for item in support:
                 if not isinstance(item,dict):
                     continue
                 item, (note, valid, verified) = resolve(item, original, Counter(), index)
-                if (verified and field(item,"purpose").startswith("原頁") and
-                        any(normalize(field(item,"quote")) in normalize(q) for q in
-                            ([quote] if matched else []) + [q for _,_,q,ok in references if ok])):
+                text = field(item,"quote")
+                key = normalize(text)
+                if key and ((key in seen and not verified) or
+                            (verified and any(key in normalize(q) for q in verified_quotes))):
                     continue
-                references.append((field(item,"purpose"),note,field(item,"quote") if valid else "",verified))
-            provided = [(quote or field(row,"basis")) if located else ""] + [q for _,_,q,ok in references if ok]
-            verified_quotes = ([quote] if matched else []) + [q for _,_,q,ok in references if ok]
-            if verified_quotes and not located and with_ids:
-                located = True
-                provided = verified_quotes
+                if valid and key:
+                    if key not in seen:
+                        provided.append(text)
+                    seen.add(key)
+                    if verified:
+                        verified_quotes.append(text)
+                references.append((field(item,"purpose"),note,text if valid else "",verified))
+            located = located or bool(provided)
             if verified_quotes and status != "不適用":
                 quotation_weight += part
+            # AI 可用有效頁碼的圖表摘述及補充證據；本機匹配與否不決定暫評。
             missing = missing_facets(code,provided,reason) if with_ids else []
+            unrelated = with_ids and all(label in missing for label,_ in FACETS[code])
+            # 可定位的定性佐證搭配具體事實說明，不要求所有用語都出現在同一段原文。
+            if missing and not unrelated and code in ("D2","S1","G1","G2","Q1"):
+                basis = field(row,"basis")
+                if re.search(r"按月|定期|每季|執行|辦理|改善|追蹤|核准|審議|培訓|公式|換算|紀錄",basis) and not unresolved_gap(basis):
+                    missing = missing_facets(code,provided+[basis],reason)
+            verified_missing = missing_facets(code,verified_quotes,reason) if with_ids else []
             # 引文支持程度與模型矛盾判斷分離；本機查出證據失配仍不得採信。
             sufficient = bool(verified_quotes and with_ids and not local and not revised_without_review
-                              and not missing_facets(code,verified_quotes,reason))
-            # 只重新判定原先明示「唯一障礙是定位」的案件，不以命中引文推翻實質缺口。
-            if (sufficient and not conflict and status=="證據不足" and field(row,"review") and
-                    re.search(r"僅(?:因|剩)(?:原)?(?:頁碼|引文|佐證)(?:無法定位|待定位|未匹配|未定位)",reason)
-                    and not re.search(r"仍缺|未揭露|未說明|缺漏|未確認|另有|不完整",reason+field(row,"basis"))
-                    and full_support(dict(row,quote="；".join(verified_quotes)),code,True)):
-                status = "充分"
-                reason = "原定位限制已解除，依核實引文重評。原判依據："+reason
+                              and not verified_missing)
+            # 模型未作成判斷時，即使另找回原文，也不由本機代給分。
             if sufficient and status != "不適用":
                 sufficient_weight += part
             confirmed = (status=="明示缺失" and matched and not conflict and
@@ -283,17 +301,19 @@ def assessment(reply, original, registry, *, require_ids=False):
                 label = "明示缺失（原文確認）" if confirmed else "待補證"
                 gaps.append(f"{criterion}｜{label}：{display_reason}（{citation}）")
             if missing and status == "充分" and not conflict:
-                gaps.append(f"{criterion}｜引文尚未支持{'、'.join(missing)}，請核對原報告。（{citation}）")
-            if reason and located and not conflict and len(highlights) < 3:
+                gaps.append(f"{criterion}｜本次佐證尚未支持{'、'.join(missing)}，請核對原報告。（{citation}）")
+            if reason and located and not conflict and status=="充分" and len(highlights) < 3:
                 highlights.append(f"{criterion}：{reason}（{citation}）")
             heading = re.fullmatch(r"(?:FY\d{2,4}\s*)+|(?:table|figure|表|圖)\s*\d+[^0-9]*",quote,re.I)
             result = "保留分數"
             points = None
+            # 外部原件不可得僅限制對外比對，不推翻有依據的文件內部判讀。
+            external_only = field(row,"consistency") == EXTERNAL_LIMIT
             unsupported = status == "充分" and (
-                (state == "資訊不足" and (field(row,"conflict_status") or field(row,"conflict"))) or
-                (not sufficient and norm(quote) in (norm(criterion),norm(category))) or
+                (state == "資訊不足" and not external_only and (field(row,"conflict_status") or field(row,"conflict"))) or
+                (len(provided)==1 and norm(provided[0]) in (norm(criterion),norm(category))) or
                 re.fullmatch(r"(?:有|已)?(?:提及|提到|揭露|列出|說明)(?:此|該)?(?:項目|主題|議題)?[。.]?",reason) or
-                missing or (with_ids and not full_support(dict(row,quote="；".join(filter(None,verified_quotes if sufficient else provided))), code, matched or sufficient)))
+                missing or (with_ids and not full_support(row, code, provided)))
             if conflict:
                 result = "原表或判讀待核對，保留分數"
             elif unsupported:
@@ -308,17 +328,18 @@ def assessment(reply, original, registry, *, require_ids=False):
                     advice = ("請依原頁核對"+"、".join(missing)+"。（補證與核對）" if missing else "")
                 elif code=="Q2" and "確信標的與範圍" in missing:
                     advice = "請永續編製單位以簽署版確信意見書及標的附表逐項核對指標、涵蓋實體、保證等級及除外項目，另列溫室氣體查驗範圍。（補證與核對）"
-            if advice:
+            review = field(row,"review")
+            if not conflict and located and review.startswith(("重大風險｜","當年未達｜","揭露限制｜")):
+                ai_priorities.append(f"AI 判讀，待核實｜{review}（{citation}）{advice}")
+            if advice and not any(a.partition("：")[2] == advice for a in actions):
                 actions.append(f"{criterion}：{advice}")
-            anchored = bool(quote or (with_ids and len(field(row,"basis")) >= 12 and field(row,"consistency")))
             missing_proof = status == "明示缺失" and not (confirmed if with_ids else matched)
-            unrelated = with_ids and status=="部分" and all(label in missing for label,_ in FACETS[code])
-            if located and (anchored or verified_quotes) and (not heading or sufficient) and reason and not conflict and not unsupported and not missing_proof and not unrelated:
+            if provided and (not heading or len(provided)>1) and reason and not conflict and not unsupported and not missing_proof and not (status=="部分" and unrelated):
                 if status == "不適用" and matched:
                     cap -= part
                     applicable -= part
                     result = "排除權重"
-                elif status in rates and (status == "充分" or advice):
+                elif status in rates and (with_ids or status == "充分" or advice):
                     points = part * rates[status]
                     got += points
                     assessed += part
@@ -326,7 +347,12 @@ def assessment(reply, original, registry, *, require_ids=False):
                         matched_weight += part
                     result = f"AI 暫評 {points:g}／{part:g}"
             final_status = "證據不足" if points is None and status in rates else status
-            findings[code] = dict(criterion=criterion, points=points, status=final_status, model_status=model_status, matched=matched,
+            evidence_label = ("發現數據差異" if code in discrepancies else "佐證待核對" if conflict else
+                              "不適用" if result=="排除權重" else
+                              "原文相符" if sufficient or (not with_ids and matched) else
+                              "部分相符" if verified_quotes else
+                              "AI 判讀，尚未核實" if located and any(provided) else "證據不足")
+            findings[code] = dict(criterion=criterion, points=points, status=final_status, evidence_label=evidence_label, model_status=model_status, matched=matched,
                                   sufficient=sufficient, conflict_status=state, missing=missing, references=references,
                                   citation=citation, reason=display_reason, advice=advice, conflict=conflict, result=result)
             judgement = status or "待確認"
@@ -338,16 +364,16 @@ def assessment(reply, original, registry, *, require_ids=False):
             for key, label in (("basis","評估依據"),("consistency","一致性"),("review","缺口檢視")):
                 if field(row,key):
                     lines.append(f"  - {label}：{field(row,key)}")
-            lines.append(f"  - 矛盾檢查：{state}")
+            lines.append(f"  - 本機核對：{evidence_label}｜矛盾檢查：{state}")
             lines.append(f"  - 佐證：{citation}")
             for purpose, note, _, _ in references:
                 lines.append(f"  - 補充佐證（{purpose or '其他'}）：{note}")
             if with_ids:
                 support_label = ("尚缺" + "、".join(missing) if missing else
                                  "相符引文涵蓋必要項目" if sufficient else "必要項目仍待核實")
-                if missing and verified_quotes:
-                    absent = missing_facets(code,verified_quotes,reason)
-                    labels = [label for label,_ in FACETS[code] if label not in absent]
+                if verified_missing and verified_quotes:
+                    labels = [label for label,_ in FACETS[code] if label not in verified_missing]
+                    support_label = "本機尚未核實" + "、".join(verified_missing)
                     support_label = ("部分支持" + "、".join(labels) if labels else "相符文字未支持必要要素") + "，" + support_label
                 if conflict:
                     support_label = "佐證矛盾或待查，" + support_label
@@ -433,18 +459,22 @@ def assessment(reply, original, registry, *, require_ids=False):
                 and not conflicts and not (warnings and re.search(r"水|water",label,re.I))):
             kpis.append((label,value,metric["page"]))
     coverage = (f"適用權重 {applicable:g}｜至少一筆引文相符 {quotation_weight:g}｜"
-                f"相符引文涵蓋必要證據 {sufficient_weight:g}｜AI 已評 {covered:g}｜待評 {applicable-covered:g}") if with_ids else ""
+                f"相符引文涵蓋必要證據 {sufficient_weight:g}｜AI 已評 {covered:g}｜待評 {applicable-covered:g}。暫評衡量揭露品質，不代表法規合規。") if with_ids else ""
     priorities = [g for g in gaps if "｜明示缺失" in g] + [c for c in conflicts if c not in corrections] + table_notes
     priorities.extend(fact+action for fact,action in alerts)
     priorities.extend(sorted(progress,key=lambda x: not x.startswith("當年未達標")))
     if progress:
         priorities.append("年度目標落差不等同違法；未到期目標僅呈現進度。")
     priorities.extend(note for note in totals if "矛盾" not in note)
+    priorities.extend(ai_priorities)
     priorities.extend("待核實｜"+g for g in gaps if "｜明示缺失" not in g)
     for item in findings.values():
         if (item.get("model_status")=="證據不足" and item["points"] is None) or item.get("issue"):
             priorities.append(f"待核實｜{item['criterion']}：{item.get('issue') or item.get('reason') or '缺乏可定位資料'}")
-    priorities.extend(a for a in actions if "選擇性改善" in a)
+    priorities = list(dict.fromkeys(priorities))
+    if with_ids and covered:
+        limits += " 暫評依具體判讀及可定位佐證計分，部分相符或未核實時仍需回查原頁。"
+
     return dict(kind=kind, version=VERSION, screening=screened, coverage=coverage, facts=facts, priorities=priorities,
                 profile=profile, basic=basic, score=score, covered=covered, earned=earned, corrections=corrections,
                 matched=matched_weight, quotation_weight=quotation_weight, sufficient_weight=sufficient_weight,
