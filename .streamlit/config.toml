@@ -3,7 +3,7 @@ gatherUsageStats = false
 
 [server]
 headless = true
-maxUploadSize = 24
+maxUploadSize = 50
 
 [client]
 toolbarMode = "viewer"

@@ -1,7 +1,9 @@
 """單次 Gemini PDF 分析；Python 驗證引用並計算自訂分數。"""
 import json
 import logging
-from time import monotonic
+from contextlib import contextmanager
+from io import BytesIO
+from time import monotonic, sleep
 import hashlib
 import subprocess
 import re
@@ -24,7 +26,8 @@ from .pdf_checks import (CRITERIA, FUTURE, applicability, check_claim, citation 
                          document_warnings, field, full_support, metadata)
 
 MODEL = "gemini-3.5-flash-lite"
-LIMIT = 24 * 1024**2
+INLINE_LIMIT = 24 * 1024**2
+LIMIT = 50_000_000  # 官方上限採十進位 MB，避免把 50 MiB 當作 50 MB。
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -63,8 +66,10 @@ RUBRICS = {"永續報告書":REPORT,"溫室氣體盤查":INVENTORY}
 
 
 def pages(data):
-    if not data.startswith(b"%PDF-") or len(data)>LIMIT:
-        raise ValueError("請上傳 24 MiB 以內的 PDF。")
+    if len(data)>LIMIT:
+        raise ValueError("PDF 超過 50 MB（50,000,000 位元組），請選擇符合上限的完整文件。")
+    if not data.startswith(b"%PDF-"):
+        raise ValueError("不支援此檔案格式，請選擇有效的 PDF。")
     try:
         with pdfium.PdfDocument(data) as doc:
             if not 1<=len(doc)<=500:
@@ -407,6 +412,41 @@ def _prepare_prompt():
     return prompt, registry
 
 
+class _UploadError(Exception):
+    pass
+
+
+@contextmanager
+def _pdf_part(client, data):
+    if len(data) <= INLINE_LIMIT:
+        yield types.Part.from_bytes(data=data, mime_type="application/pdf")
+        return
+
+    with BytesIO(data) as stream:
+        remote = client.files.upload(file=stream, config={"mime_type":"application/pdf"})
+    name = remote.name
+    if not name:
+        raise _UploadError
+    try:
+        for _ in range(5):
+            if remote.state != types.FileState.PROCESSING:
+                break
+            sleep(2)
+            remote = client.files.get(name=name)
+        if remote.state == types.FileState.PROCESSING:
+            raise TimeoutError
+        if (remote.state != types.FileState.ACTIVE or not remote.uri or remote.name != name
+                or remote.mime_type != "application/pdf" or remote.size_bytes != len(data)):
+            raise _UploadError
+        yield types.Part.from_uri(file_uri=remote.uri, mime_type="application/pdf")
+    finally:
+        try:
+            client.files.delete(name=name)
+        except Exception:
+            # 不覆蓋原始分析結果或例外，也不記錄遠端識別碼。
+            logging.getLogger(__name__).warning("PDF remote cleanup unconfirmed")
+
+
 def _failure(exc, stage, code):
     # 僅比對已知錯誤，不將 SDK 原文、請求或回覆寫入日誌。
     if code in (401,403) or (code == 400 and re.search(
@@ -419,7 +459,12 @@ def _failure(exc, stage, code):
     if code in (408,504) or isinstance(exc, TimeoutError) or any(
             cls.__name__ == "TimeoutException" and cls.__module__.split(".")[0] in ("httpx","httpx2")
             for cls in type(exc).__mro__):
-        return "TIMEOUT", "分析請求逾時，未取得完整結果。"
+        return "TIMEOUT", ("PDF 上傳或處理逾時，尚未開始分析。" if stage == "upload"
+                           else "分析請求逾時，未取得完整結果。")
+    if code == 413:
+        return "HTTP413", "服務拒絕接收過大的請求，請確認 PDF 未超過 50 MB。"
+    if stage == "upload" and code in (None,400):
+        return "UPLOAD", "無法確認完整 PDF 已上傳並可供分析，請確認文件未加密且格式正確。"
     if code == 400 and "schema" in str(exc).lower():
         return "REQUEST_SCHEMA", "分析服務未接受指定的回覆格式。"
     if code:
@@ -446,9 +491,13 @@ def analyze_pdf(data,key, *, dashboard=None):
         stage = "request"
         with genai.Client(api_key=key,vertexai=False,http_options=types.HttpOptions(
                 timeout=90000,retry_options=types.HttpRetryOptions(attempts=1))) as client:
-            response=client.models.generate_content(model=MODEL,contents=[prompt,types.Part.from_bytes(data=data,mime_type="application/pdf")],
-                config=types.GenerateContentConfig(temperature=0,response_mime_type="application/json",
-                    response_json_schema=schema,max_output_tokens=16384))
+            if len(data) > INLINE_LIMIT:
+                stage = "upload"
+            with _pdf_part(client, data) as part:
+                stage = "request"
+                response=client.models.generate_content(model=MODEL,contents=[prompt,part],
+                    config=types.GenerateContentConfig(temperature=0,response_mime_type="application/json",
+                        response_json_schema=schema,max_output_tokens=16384))
         stage = "response"
         usage = getattr(response, "usage_metadata", None)
         for name in ("prompt_token_count","candidates_token_count","thoughts_token_count","total_token_count"):

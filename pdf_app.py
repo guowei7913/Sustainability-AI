@@ -34,7 +34,7 @@ if st.session_state.get("analysis_version") != VERSION:
     st.session_state.pop("dashboard",None)
     st.session_state.analysis_version = VERSION
 st.write("上傳公開永續報告或溫室氣體盤查 PDF，查看揭露品質分數、原文證據與改善建議。此入口僅支援 PDF。")
-upload=st.file_uploader("選擇 PDF（最多 24 MiB、500 頁）",type=["pdf"],max_upload_size=24)
+upload=st.file_uploader("選擇 PDF（最多 50 MB，即 50,000,000 位元組、500 頁）",type=["pdf"],max_upload_size=50)
 key=setting("GEMINI_API_KEY")
 enabled=setting("GEMINI_FREE_PDF_ENABLED")=="1" and bool(key)
 if not enabled:
@@ -59,6 +59,7 @@ if pdf_error:
 st.write("開始分析後，完整 PDF 會送至 AI 平台中分析。免費服務可能使用輸入與回覆改善產品。")
 with st.expander("隱私與資料處理聲明", expanded=False):
     st.write("使用資格：須年滿 18 歲，目前在台灣以專業用途進行教育活動，並有權將完整文件傳送給第三方 AI 分析服務。免費服務可能保留輸入與回覆，並由人工審閱。")
+    st.write("超過 24 MiB 的 PDF 會先分段上傳至第三方暫存。分析完成或失敗時，本站會嘗試刪除已取得識別碼的檔案。若中斷或刪除失敗，服務商會在上傳 48 小時後自動刪除暫存檔。此期限不適用於免費服務另行保留的輸入與回覆。")
     st.markdown("[第三方服務提供者與隱私政策](https://policies.google.com/privacy?hl=zh-TW) · [免費服務條款與資料用途](https://ai.google.dev/gemini-api/terms)")
 consent=st.checkbox("本人符合使用資格，以教育用途使用，此份文件為可公開且不含個資或機密的 PDF，並同意上述隱私聲明處理。",key="pdf_consent_"+digest)
 if st.button("開始分析",type="primary",disabled=not (enabled and valid_pdf and consent) or "report" in st.session_state):
