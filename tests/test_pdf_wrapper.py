@@ -51,6 +51,21 @@ def test_failures():
             analyze_pdf(b"%PDF-test","fixture")
 
 
+@pytest.mark.parametrize("profile,summary,company,year", [
+    ({}, "本報告為青禾股份有限公司2024年永續報告書，2025年發行。", "青禾股份有限公司", "2024"),
+    ({"公司名稱":"青禾", "報導年度":2024}, "相較2023年減少排放。", "青禾", "2024"),
+    ({}, "公司名稱：青禾，報導年度：2024。基準年為2020年。", "青禾", "2024"),
+    ({}, "2025 年發行，2030 年達成目標。", None, None),
+    ({"公司":"青禾","年度":"2023"}, "春樹2024年永續報告書。", None, None),
+    ({}, "青禾2023年永續報告書。春樹2024年永續報告書。", None, None),
+])
+def test_dashboard_header(profile, summary, company, year):
+    data = {}
+    render(dict(type="永續報告書", profile=profile, summary=summary, checks=[]), ["原文"], {}, dashboard=data)
+    for key, expected in (("公司",company), ("年度",year)):
+        assert data["profile"][key] == (expected+"（AI 辨識，未獨立核實）" if expected else "待確認")
+
+
 def test_wrapper_starts_disabled(monkeypatch):
     monkeypatch.setenv("GEMINI_FREE_PDF_ENABLED","0")
     app=AppTest.from_file(str(Path("pdf_app.py").resolve())).run()

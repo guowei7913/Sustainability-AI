@@ -61,6 +61,62 @@ def norm(value):
     return "".join(unicodedata.normalize("NFKC",value).split())
 
 
+def header_profile(info, summary, original):
+    """摘要補值只供頁首顯示，不影響 KPI 的年度篩選。"""
+    info = info if isinstance(info, dict) else {}
+    result = original.copy()
+    aliases = {"公司": ("公司", "公司名稱", "company", "company_name"),
+               "年度": ("年度", "報導年度", "報告年度", "year", "reporting_year")}
+    year = r"((?:19|20)\d{2})"
+    title = (r"^(?:本(?:次)?(?:報告書?|評估|分析)(?:為|係|針對|涵蓋|聚焦於|分析)\s*)?《?"
+             r"([\u4e00-\u9fffA-Za-z0-9·& -]{2,60}?)(?:\s*\([^()]*\))?\s*的?\s*《?\s*" + year +
+             r"\s*(?:年度?)?\s*(?:永續(?:發展)?|ESG|企業社會責任|溫室氣體盤查)報告")
+    candidates = {"公司": set(), "年度": set()}
+    for clause in re.split(r"[。;\n,]", unicodedata.normalize("NFKC", summary)):
+        clause = clause.strip()
+        if re.search(r"可能|疑似|推測|不確定|並非|不明|待確認|或|尚待|未知", clause):
+            continue
+        match = re.match(title, clause)
+        if match and not re.search(r"\d{4}|^本報告|^相較|^參考|^依據|^根據|^比較", match[1]):
+            if match[1].strip() not in ("本公司", "本集團", "該公司", "本年度", "公司"):
+                candidates["公司"].add(match[1].strip())
+            candidates["年度"].add(match[2])
+        subject = re.match(r"^本報告書?(?:涵蓋|揭露|為|係)\s*(.{2,40}?股份有限公司)(?:\s*\([^()]*\))?\s*(?:於|在)?\s*" + year + r"年度?(?:之|的|期間|1月|永續)", clause)
+        if subject:
+            candidates["公司"].add(subject[1])
+            candidates["年度"].add(subject[2])
+        company = re.fullmatch(r"(?:公司名稱|報導主體|報告主體|公司)\s*[:為]\s*([^:、]{2,60})", clause)
+        if company:
+            candidates["公司"].add(company[1].strip())
+        period = re.fullmatch(r"(?:報導年度|報告年度|報導期間|報告期間)\s*[:為是]\s*" + year + r"(?:年度?)?", clause)
+        if period:
+            candidates["年度"].add(period[1])
+
+    for label, keys in aliases.items():
+        values = {}
+        for key in keys:
+            row = info.get(key)
+            value = row.get("value") if isinstance(row, dict) else row
+            if label == "年度" and type(value) is int:
+                value = str(value)
+            if not isinstance(value, str) or value.strip() in ("", "待確認", "未知", "未提供", "證據不足", "不詳", "N/A"):
+                continue
+            values[norm(value)] = value.strip()
+        for value in candidates[label]:
+            values.setdefault(norm(value), value)
+        if label == "年度":
+            periods = [re.fullmatch(r"(?:FY)?"+year+r"(?:年度?)?", v, re.I) for v in values]
+            values = {m[1]: m[1] for m in periods if m} if all(periods) else {}
+        value = next(iter(values.values())) if len(values) == 1 else ""
+        if not value or re.search(r"或|、|與|待確認|不明|未知", value):
+            result[label] = "待確認"
+        elif original[label] in ("待確認", "未知", "未提供", "證據不足", "不詳", "N/A"):
+            result[label] = value + "（AI 辨識，未獨立核實）"
+        else:
+            result[label] = value
+    return result
+
+
 def render(reply, original, registry, *, dashboard=None):
     if not isinstance(reply,dict):
         raise ValueError("模型未提供有效報告。")
@@ -218,7 +274,8 @@ def render(reply, original, registry, *, dashboard=None):
                 and not conflicts):
             kpis.append((label,value,metric["page"]))
     if dashboard is not None:
-        dashboard.update(kind=kind, profile=profile, basic=basic, score=score, covered=covered, earned=earned,
+        header = header_profile(info, field(reply,"summary"), profile)
+        dashboard.update(kind=kind, profile=header, basic=basic, score=score, covered=covered, earned=earned,
                          matched=matched_weight, applicable=applicable, categories=categories,
                          summary=summary, gaps=gaps, actions=actions, conflicts=conflicts,
                          comparisons=comparison_details, extra=extra,
