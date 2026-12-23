@@ -5,7 +5,7 @@ from time import monotonic
 
 import streamlit as st
 
-from sustainability.pdf_wrapper import analyze_pdf, MODEL
+from sustainability.pdf_wrapper import analyze_pdf
 from sustainability.provider import reserve_call
 
 
@@ -30,12 +30,14 @@ upload=st.file_uploader("選擇 PDF（最多 24 MiB、500 頁）",type=["pdf"],m
 key=setting("GEMINI_API_KEY")
 enabled=setting("GEMINI_FREE_PDF_ENABLED")=="1" and bool(key)
 if not enabled:
-    st.info("管理者尚未啟用免費 Gemini PDF 分析。")
+    st.info("此站尚未啟用 PDF 分析服務。")
 digest=hashlib.sha256(upload.getbuffer()).hexdigest() if upload else ""
 if st.session_state.get("document_id")!=digest:
     st.session_state.document_id=digest
     st.session_state.pop("report",None)
-consent=st.checkbox("我年滿 18 歲，目前在台灣以專業用途使用。我有權傳送這份公開、不含個資或機密的完整 PDF，同意由 Google Gemini 處理。免費服務可能留存內容供產品改善或人工審閱。",key="consent_"+digest)
+with st.expander("隱私與第三方處理", expanded=True):
+    st.write("開始分析後，完整 PDF 會送至 Google Gemini。免費服務可能使用輸入與回覆改善產品，並由人工審閱。")
+    consent=st.checkbox("我年滿 18 歲，目前在台灣以專業用途使用，有權傳送這份公開且不含個資或機密的 PDF，並同意上述處理。",key="consent_"+digest)
 if st.button("開始 AI 分析",type="primary",disabled=not (enabled and digest and consent) or "report" in st.session_state):
     slot=capacity()
     if monotonic()-st.session_state.get("last",-60)<15:
@@ -53,6 +55,5 @@ if st.button("開始 AI 分析",type="primary",disabled=not (enabled and digest 
         finally:
             slot.release()
 if "report" in st.session_state:
-    st.caption("Gemini 模型："+MODEL)
     st.text(st.session_state.report)
     st.download_button("下載 Markdown 報告",st.session_state.report,"文件評估.md","text/markdown")

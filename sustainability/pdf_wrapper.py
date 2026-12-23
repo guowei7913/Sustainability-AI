@@ -66,7 +66,7 @@ def render(reply, original, registry):
         raise ValueError("模型未提供有效報告。")
     kind=reply.get("type")
     if kind=="不相關":
-        return "## 不相關文件\n此文件未辨識為永續報告或溫室氣體盤查，不予評分。"
+        return "# Sustainability AI\n\n## 不相關文件\n此文件未辨識為永續報告或溫室氣體盤查，不予評分。"
     if not isinstance(kind,str) or kind not in RUBRICS or not isinstance(reply.get("checks"),list):
         raise ValueError("分類或評分回覆無效。")
     rubric=RUBRICS[kind]
@@ -132,13 +132,13 @@ def render(reply, original, registry):
         usable=True
     if not usable:
         lines.append("缺乏可核對的適用條件或來源。")
-    return "\n".join([f"## {kind}｜{total}",f"自訂揭露品質評估。已核對權重 {covered:g}／{applicable:g}；其餘保留。非官方 ESG 評等或合規認證。",
+    return "\n".join(["# Sustainability AI",f"## {kind}｜{total}",f"自訂揭露品質評估。已核對權重 {covered:g}／{applicable:g}；其餘保留。非官方 ESG 評等或合規認證。",
                       short(reply,"summary") or "本次分析僅採用可核對引文的指標；各項發現與改善步驟如下。",*scores,*lines,"\n### 限制","引文經文字層比對；僅有圖像且無法交叉核對者不計分。判讀與準則適用性仍有不確定性。"])
 
 
 def analyze_pdf(data,key):
     if not key:
-        raise ValueError("尚未設定 Gemini 免費層金鑰。")
+        raise ValueError("尚未設定分析服務金鑰。")
     original=pages(data)
     registry={f"S{i}":r for i,r in enumerate(sources(),1)}
     context={k:{f:r.get(f) for f in ("title","section","version","audience","obligation","evidence")} for k,r in registry.items()}
@@ -153,5 +153,5 @@ def analyze_pdf(data,key):
             reply=json.loads(response.text)
     except Exception as e:
         code=getattr(e,"code",None)
-        raise ValueError({429:"免費額度已滿，請稍後再試。",503:"Gemini 暫時無法服務。",403:"金鑰無法使用此模型。"}.get(code,"模型逾時、回覆無效或服務不可用。")) from None
+        raise ValueError({429:"免費額度已滿，請稍後再試。",503:"分析服務暫時無法使用。",403:"分析服務尚未取得使用權限。"}.get(code,"分析逾時、回覆無效或服務不可用。")) from None
     return render(reply,original,registry)
