@@ -81,7 +81,7 @@ def show_dashboard(data):
     if matched < data["covered"]:
         st.warning(f'暫評含 {data["covered"]-matched:g} 權重的未核實佐證，請對照原始 PDF。')
     if data["conflicts"]:
-        st.warning("發現數值矛盾，相關項目暫停計分。請查看「揭露缺失與待查事項」。")
+        st.warning("有數據或佐證待核對，相關項目暫停計分。請查看「揭露缺失與待查事項」。")
     if data["kpis"]:
         with st.container(horizontal=True):
             for label, value, page in data["kpis"]:

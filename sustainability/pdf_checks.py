@@ -1,0 +1,220 @@
+"""PDF 評估的欄位、引文與數據一致性核對。"""
+import re
+import unicodedata
+from decimal import Decimal
+
+
+CRITERIA = {
+    "D1": "報導期間與邊界", "D2": "重大影響與管理",
+    "E1": "排放績效與單位", "E2": "環境措施與量化結果",
+    "S1": "對象與實際措施", "S2": "量化成果與比較",
+    "G1": "監督角色與責任", "G2": "執行紀錄與追蹤",
+    "T1": "基準值、期限及目標值", "T2": "進度與差距處理",
+    "Q1": "方法與數據來源", "Q2": "跨期可比性與查驗範圍",
+}
+CORRUPT = re.compile(r"�|\x00|[\u3400-\u9fff][a-z]+[A-Z][a-z]+[\u3400-\u9fff]")
+FUTURE = re.compile(r"目標|預計|預估|預期|承諾|規劃|將於|可望|target|projected|expected|commitment|will\b", re.I)
+
+
+def field(row, key):
+    value = row.get(key) if isinstance(row, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def normalize(text):
+    text = unicodedata.normalize("NFKC", text).replace("\u00ad", "").replace("\u200b", "")
+    text = re.sub(r"(?<=[a-zA-Z])-\s*\n\s*(?=[a-z])", "", text)
+    text = re.sub(r"[\s|│]+", " ", text).strip()
+    return re.sub(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])", "", text)
+
+
+def citation(row, pages):
+    page, quote = row.get("page"), field(row, "quote")
+    if type(page) is not int or not 1 <= page <= len(pages):
+        return "頁碼缺漏或超出範圍，未獨立核實" + ("：" + quote if quote else ""), False, False
+    if not quote:
+        return f"PDF 第 {page} 頁，缺少佐證，未獨立核實", False, False
+    source = pages[page-1]
+    label = "AI 摘述或文字未匹配，未獨立核實"
+    matched = False
+    if CORRUPT.search(quote):
+        label = "疑似文字損毀，未獨立核實"
+    elif not quote.startswith(("圖表摘述", "摘述", "AI 摘述")) and len(re.sub(r"\s", "", quote)) >= 5:
+        # 不允許短數值嵌在較長數字裡，也不把兩欄數字拼成一個數。
+        def contains(fragment, text):
+            left = r"(?<![\d.,+\-−])" if fragment[0].isdigit() else ""
+            if fragment[0].isascii() and fragment[0].isalpha():
+                left = r"(?<![A-Za-z])"
+            right = r"(?!\d|[.,]\d)" if fragment[-1].isdigit() else ""
+            if fragment[-1].isascii() and fragment[-1].isalpha():
+                right = r"(?![A-Za-z])"
+            return bool(re.search(left + re.escape(fragment) + right, text))
+        if contains(quote, source):
+            label, matched = "逐字相符", True
+        elif normalize(quote) and contains(normalize(quote), normalize(source)):
+            label, matched = "正規化相符", True
+    return f"PDF 第 {page} 頁，{label}：{quote}", True, matched
+
+
+def summary_fields(summary):
+    result = {"公司": [], "年度": [], "邊界": []}
+    year = r"((?:19|20)\d{2})"
+    titles = [
+        r"^(?:本(?:次)?(?:報告書?|評估|分析)(?:為|係|針對|涵蓋|聚焦於|分析)\s*)?《?(.{2,90}?)"
+        r"\s*(?:發行之|於|的|之)?\s*《?\s*" + year + r"\s*(?:年度?)?\s*(?:永續(?:發展)?|ESG|企業社會責任|溫室氣體盤查)報告",
+        r"^(?:This is (?:the )?)?([A-Z].{1,80}?)(?:['’]s)?\s+(?:FY\s*)?" + year +
+        r"\s+(?:corporate )?(?:sustainability|ESG) report\b",
+    ]
+    text = unicodedata.normalize("NFKC", summary)
+    for clause in re.split(r"[。;\n]|(?<!\d),(?!\s*(?:Ltd|Inc)\b)|(?<!Co)\.\s+", text):
+        clause = clause.strip().rstrip(".")
+        if re.search(r"可能|疑似|推測|並非|尚待|待確認|未知|不明|或|\b(?:or|possibly|unclear|not)\b", clause, re.I):
+            continue
+        for pattern in titles:
+            match = re.match(pattern, clause, re.I)
+            if match and not re.search(r"\d{4}|^本報告|^相較|^參考|^依據|^根據|^比較|^(?:see|according|based)\b", match[1], re.I):
+                if match[1] not in ("本公司", "本集團", "該公司", "公司"):
+                    result["公司"].append(match[1])
+                result["年度"].append(match[2])
+        subject = re.match(r"^本報告書?(?:涵蓋|揭露|為|係)\s*(.{2,40}?股份有限公司)(?:\s*\([^()]*\))?\s*(?:於|在)?\s*" + year + r"年度?(?:之|的|期間|1月|永續)", clause)
+        if subject:
+            result["公司"].append(subject[1])
+            result["年度"].append(subject[2])
+        english = re.fullmatch(r"(?:the )?(?:FY\s*)?"+year+r"\s+(?:corporate )?(?:sustainability|ESG) report (?:of|for|by) (.{2,90})",clause,re.I)
+        if english:
+            result["公司"].append(english[2])
+            result["年度"].append(english[1])
+        company = re.fullmatch(r"(?:公司名稱|報導主體|報告主體|公司|company(?: name)?|reporting entity)\s*(?:[:為]|is )\s*(.{2,90})", clause, re.I)
+        if company:
+            result["公司"].append(company[1])
+        period = re.fullmatch(r"(?:報導年度|報告年度|報導期間|報告期間|reporting (?:year|period))\s*(?:[:為是]|is )\s*(?:FY\s*)?" + year + r"(?:年度?)?", clause, re.I)
+        if period:
+            result["年度"].append(period[1])
+    boundary = r"(?:^|[。;,\n]|\.\s+)\s*(?:報導範圍|報告範圍|組織邊界|報導邊界|報告邊界|(?:the )?reporting (?:scope|boundary))\s*(?:主要)?(?:涵蓋|包括|包含|為|:|covers |includes |is )\s*([^。;\n]{2,250}?)(?=。|;|\n|\.\s|$)"
+    for value in re.findall(boundary, text, re.I):
+        result["邊界"].append(value.rstrip("."))
+    return result
+
+
+def metadata(info, summary, pages):
+    aliases = {"公司": ("公司","公司名稱","company","company_name","organization","reporting_entity"),
+               "年度": ("年度","報導年度","報告年度","year","reporting_year","report_year"),
+               "邊界": ("邊界","報導邊界","組織邊界","報導範圍","報告邊界","boundary","reporting_boundary","scope","reporting_scope")}
+    fallback = summary_fields(summary)
+    profile, basic = {}, []
+    for label, keys in aliases.items():
+        options = {}
+        for key in keys:
+            row = info.get(key) if isinstance(info, dict) else None
+            value = row.get("value") if isinstance(row, dict) else row
+            if label == "年度" and type(value) is int:
+                value = str(value)
+            if isinstance(value, str) and value.strip().lower() not in ("","待確認","未知","未提供","證據不足","不詳","n/a","unknown"):
+                options[value.strip()] = row
+        for value in fallback[label]:
+            options.setdefault(value.strip(), None)
+        choices = {}
+        for value, row in options.items():
+            key = normalize(value).casefold()
+            if label == "年度":
+                year = re.fullmatch(r"(?:fy\s*)?((?:19|20)\d{2})(?:年度?)?", key)
+                if not year:
+                    choices.clear()
+                    break
+                value = key = year[1]
+            choices.setdefault(key, (value, row))
+        value, row = next(iter(choices.values())) if len(choices) == 1 else ("待確認", None)
+        if (re.search(r"待確認|不明|未知|可能|或|\b(?:unclear|or|unknown)\b",value,re.I)
+                or (label == "公司" and re.search(r"與|、|\band\b",value,re.I))
+                or CORRUPT.search(value)):
+            value, row = "待確認", None
+        hint = ""
+        if value != "待確認":
+            if isinstance(row, dict):
+                detail, _, matched = citation(row, pages)
+                hint = f"（{detail}）"
+                matched = matched and normalize(value) in normalize(field(row,"quote"))
+                if not matched and "未獨立核實" not in detail:
+                    hint = f"（引文未直接支持欄位值，{detail}）"
+            else:
+                matched = False
+            if not matched:
+                value += "（AI 辨識，未獨立核實）"
+        profile[label] = value
+        basic.append(f"- {label}：{value}{hint}")
+    return profile, basic
+
+
+def document_warnings(pages, summary):
+    warnings = []
+    number = r"(\d[\d,]*(?:\.\d+)?)"
+    for page, text in enumerate(pages, 1):
+        if "平均" in text and "訓練" in text:
+            for match in re.finditer(r"(?:主管\s+非主管|男\s+女)\s+合計.{0,180}?合計\s+" +
+                                     number + r"\s+" + number + r"\s+" + number, text, re.S):
+                if not re.search(r"平均.{0,6}時數", text[max(0,match.start()-80):match.end()+80]):
+                    continue
+                a, b, total = (Decimal(v.replace(",","")) for v in match.groups())
+                if not min(a,b) <= total <= max(a,b):
+                    warnings.append(f"PDF 第 {page} 頁：訓練時數合計欄 {total} 超出兩組平均 {a}、{b} 的範圍。不可加總平均值，請核對人數與總時數。")
+        if "取水量" in text or "耗水量" in text:
+            water = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", normalize(text))
+            for value in re.findall(r"(?:取水量|耗水量)(?:為|:)?(\d+(?:\.\d+)?)立方公尺", water):
+                if re.search(r"千立方公尺.{0,30}水量"+re.escape(value)+r"(?![\d.])",water):
+                    warnings.append(f"PDF 第 {page} 頁：水量 {value} 同頁出現立方公尺與千立方公尺，請核對表頭與註腳，勿直接換算。")
+    for value in re.findall(r"水量.{0,8}?"+number+r"\s*千立方公尺", summary):
+        if re.search(r"水量.{0,8}?"+re.escape(value)+r"\s*(?:公噸|噸)",summary):
+            warnings.append(f"摘要水量 {value} 同時使用千立方公尺及公噸，須確認範圍與換算依據。")
+    return list(dict.fromkeys(warnings))
+
+
+def check_claim(row, criterion, warnings):
+    reason, quote = field(row,"reason"), field(row,"quote")
+    if CORRUPT.search(quote + " " + reason):
+        return "疑似文字損毀，請回查 PDF"
+    for warning in warnings:
+        if ("訓練時數" in warning and re.search(r"平均.{0,8}(?:時數|受訓|訓練)",reason+quote)
+                or "水量" in warning and re.search(r"[取用耗]水量",reason+quote)):
+            return warning
+    if criterion in ("排放績效與單位","環境措施與量化結果","量化成果與比較","進度與差距處理"):
+        if FUTURE.search(quote) and not re.search(r"實際|已達|實績|已完成|actual|achieved",quote,re.I):
+            return "佐證為目標、承諾或預估，實績待核對"
+    if criterion == "跨期可比性與查驗範圍" and re.search(r"14064|盤查查驗",quote) and re.search(r"報告書.{0,5}(?:取得|通過|獲得)",reason):
+        return "盤查查驗不能證明整份永續報告已取得確信"
+    pattern = r"(?<![\d.])([+-]?\d[\d,]*(?:\.\d+)?)\s*(千立方公尺|立方公尺|公噸二氧化碳當量|公噸|噸|小時|%|m3|kWh|MWh|GWh|kgCO2e|tCO2e|GJ|TJ|hours?|tonnes?)"
+    def amounts(value):
+        return [(Decimal(num.replace(",","")), unit) for num,unit in re.findall(pattern,unicodedata.normalize("NFKC",value))]
+    actual, stated = amounts(quote), amounts(reason)
+    if len(actual) == len(stated) == 1 and actual != stated:
+        if actual[0][0] == stated[0][0] or actual[0][1] == stated[0][1]:
+            return "判讀與引文的數值或單位不一致，請核對年度、範圍與換算依據"
+    return field(row,"conflict")
+
+
+def full_support(row, code, matched):
+    """新量表先檢查必要佐證；未核實時保留判讀，不自行降為半分。"""
+    if not matched or not field(row,"basis") or not field(row,"consistency"):
+        return False
+    quote = field(row,"quote")
+    if re.search(r"僅提及|無法核對|未能比對|無法確認|not verifiable",field(row,"consistency"),re.I):
+        return False
+    if code in ("E1","E2","S2","T1"):
+        numbers = re.findall(r"(?<![\dA-Za-z])\d+(?:[.,]\d+)*(?!\d)",quote)
+        if not numbers:
+            return False
+    if code == "E1":
+        return bool(re.search(r"公噸|噸|公斤|tonnes?|(?:kg|t|mt)\s*CO[2₂]",quote,re.I))
+    if code == "D1":
+        return bool(re.search(r"(?:19|20)\d{2}|FY\d{2}",quote,re.I))
+    return not re.fullmatch(r"(?:本公司)?(?:重視|關注|提及|揭露).{0,12}[。.]?",quote)
+
+
+def applicability(source, year):
+    if not source:
+        return "來源未核對，適用性待確認。"
+    effective, published = source.get("effective"), source.get("published")
+    audience = source.get("audience") or "待確認"
+    note = f"{source['obligation']}，適用對象：{audience}。生效日：{effective or '待確認'}。"
+    if year and any(date and date[:4].isdigit() and int(date[:4]) > year for date in (effective,published)):
+        return note + "此版本晚於報導年度，僅作後續改善參考，當年度須另查歷史版本。"
+    return note + "適用性須依報導期間、企業資格及採用條件確認，不能僅憑引用判定合規。"
