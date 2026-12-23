@@ -3,7 +3,7 @@ import logging
 import re
 import unicodedata
 
-from .pdf_checks import citation, field, normalize, CONFLICT_STATES
+from .pdf_checks import CRITERIA, INVENTORY, citation, field, normalize, CONFLICT_STATES
 
 
 PAGE_KEYS = ("page", "pdf_page", "pdfPage", "page_number", "pageNumber",
@@ -22,6 +22,11 @@ def response_schema():
 
     profile = {key:record("value") for key in ("公司","年度","邊界")}
     checks = record("id criterion status reason basis consistency review conflict advice")
+    # 文件分類與評估在同一次請求中完成，盤查清冊沿用十個中文識別碼。
+    inventory = [name for _,_,*pair in INVENTORY for name in pair]
+    for key, values in (("id",list(CRITERIA)), ("criterion",list(CRITERIA.values()))):
+        checks["properties"][key] = {"anyOf":[{"type":"string","enum":values},
+                                              {"type":"string","enum":inventory}]}
     checks["properties"]["conflict_status"] = {"type":"string","enum":list(CONFLICT_STATES)}
     checks["required"].append("conflict_status")
     checks["properties"]["support"] = {"type":"array","items":record("purpose"),"maxItems":4}

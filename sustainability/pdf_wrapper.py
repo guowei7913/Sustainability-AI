@@ -24,7 +24,7 @@ from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
 from .pdf_evidence import log_counts, resolve, response_schema, short_support
 from .pdf_quality import EXTERNAL_LIMIT, FACETS, missing_facets, qualify, recommendation
 from .compliance import rules, applicability as rule_applicability
-from .pdf_checks import (CRITERIA, FUTURE, applicability, check_claim, normalize,
+from .pdf_checks import (CRITERIA, INVENTORY, FUTURE, applicability, check_claim, normalize,
                          conflict_state, document_warnings, field, full_support, metadata, unresolved_gap)
 
 MODEL = "gemini-3.5-flash-lite"
@@ -56,13 +56,6 @@ REPORT = [
     ("公司治理",15,"監督角色與責任","執行紀錄與追蹤"),
     ("目標與改善",10,"基準值、期限及目標值","進度與差距處理"),
     ("數據可信度與可追溯性",10,"方法與數據來源","跨期可比性與查驗範圍"),
-]
-INVENTORY = [
-    ("盤查邊界",20,"組織邊界與整併方法","期間與營運據點"),
-    ("排放源涵蓋",20,"排放源分類","排除項目與依據"),
-    ("活動量與係數",25,"活動量與單位","係數來源與適用年度"),
-    ("計算一致性",20,"方法與換算","明細與分類小計"),
-    ("紀錄與查驗",15,"原始紀錄與位置","品質管理與查驗範圍"),
 ]
 RUBRICS = {"永續報告書":REPORT,"溫室氣體盤查":INVENTORY}
 
@@ -108,6 +101,38 @@ RATES = {"充分": Decimal(1), "部分": Decimal("0.5"), "明示缺失": Decimal
 
 def _points(status, weight):
     return weight * RATES[status] if status in RATES else None
+
+
+# 舊提示詞把查核說明列在代碼後，部分回覆逐字拿來當作 criterion。
+# 僅接受已知的一對一名稱，不用評語、順序或相似度推測代碼。
+_LEGACY_NAMES = {
+    "D1":"期間、納入實體與排除", "D2":"重大衝擊及對應措施",
+    "E1":"各宣稱範疇的數值與單位", "E2":"措施及量化實績",
+    "S1":"受益對象及執行", "S2":"數值與同口徑比較",
+    "G1":"監督角色與職責", "G2":"執行及後續追蹤",
+    "T1":"基準、期限及目標值", "T2":"實績、差距及處理",
+    "Q1":"方法及資料來源", "Q2":"跨年口徑與確信標的及排除",
+}
+
+
+def _canonical_checks(rows):
+    names = {norm(name):code for mapping in (CRITERIA,_LEGACY_NAMES) for code,name in mapping.items()}
+    inventory = {norm(name) for _,_,*pair in INVENTORY for name in pair}
+    for row in rows:
+        if not isinstance(row,dict):
+            continue
+        code = norm(field(row,"id")).upper()
+        by_name = names.get(norm(field(row,"criterion")))
+        # 盤查識別碼、其他已知名稱或混合代碼不得被名稱回填蓋過。
+        ambiguous = (code in inventory or names.get(code,by_name) != by_name
+                     or (code not in CRITERIA and any(key in code for key in CRITERIA)))
+        if by_name and not ambiguous and (code not in CRITERIA or code == by_name):
+            yield {**row,"id":by_name,"criterion":CRITERIA[by_name]}
+        elif code in CRITERIA:
+            # 保留衝突，交給既有的對應、類別與重複檢查。
+            yield {**row,"id":code}
+        else:
+            yield row
 
 
 def _group(kind,checks,require_ids):
@@ -660,7 +685,8 @@ def _model_report(reply, original, registry, local, require_ids):
     return dict(kind=kind,version=VERSION,profile=profile,basic=basic,summary=summary,score=score,total=total,
                 applicable=applicable,covered=covered,earned=earned,matched=matched,coverage=coverage,
                 categories=categories,findings=findings,actions=actions,priorities=priorities,kpis=kpis,
-                extra=[f"{issue}｜{field(r,'criterion')}：{field(r,'reason')} {field(r,'advice')}" for r,issue in unused],
+                extra=[f"{issue}｜{field(r,'id')} {field(r,'criterion')}｜AI 原判：{field(r,'status') or '待確認'}。"
+                       f"{field(r,'reason')} {field(r,'advice')}" for r,issue in unused],
                 comparisons=comparisons,verification=notes,conflicts=local.get("conflicts",[]),
                 screening=local.get("screening",[]),facts=local.get("facts",{}),
                 quotation_weight=local.get("quotation_weight"),sufficient_weight=local.get("sufficient_weight"),
@@ -677,6 +703,11 @@ def assessment(reply, original, registry, *, require_ids=False):
         raise ValueError("分類或評分回覆無效。")
     if reply["type"]=="不相關":
         return dict(kind="不相關",version=VERSION)
+    rows = reply.get("checks")
+    if reply["type"]=="永續報告書" and isinstance(rows,list) and (
+            require_ids or any(isinstance(row,dict) and "id" in row for row in rows)):
+        # 在分流前只對應一次，保留原回覆以及各欄位的評級、引文和說明。
+        reply = {**reply,"checks":list(_canonical_checks(rows))}
     try:
         local = verify_assessment(reply,original,registry,require_ids=require_ids)
     except Exception:
