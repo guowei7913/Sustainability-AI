@@ -54,3 +54,36 @@ def test_wrapper_starts_disabled(monkeypatch):
     monkeypatch.setenv("GEMINI_FREE_PDF_ENABLED","0")
     app=AppTest.from_file(str(Path("pdf_app.py").resolve())).run()
     assert not app.exception and app.button[0].disabled
+
+
+def test_dashboard_separates_score_from_matches_and_withholds_conflicts():
+    quote = "2024 全公司用電量 150 MWh"
+    rows = [dict(criterion=c, status="充分", reason="已說明年度實績", page=1,
+                 quote=quote if i == 0 else "圖表摘述：年度實績")
+            for i, (_, _, *criteria) in enumerate(REPORT) for c in criteria]
+    rows[2]["quote"] = quote
+    metric = dict(label="全公司用電量", value="150 MWh", quote=quote, page=1)
+    reply = dict(type="永續報告書", profile={"年度":{"value":"2024"}}, checks=rows,
+                 kpis=[metric, dict(metric, value="180 MWh")],
+                 comparisons=[dict(rows[0], source="S1")])
+    registry = {"S1":dict(title="測試來源",section="第二條",version="2024",
+                          obligation="自願",url="https://example.org/standard")}
+    data = {}
+    # 揭露完整性與環境類各有一項相符，權重分別為 10、15。
+    rows[1]["quote"] = "圖表摘述：年度實績"
+    report = render(reply, [quote], registry, dashboard=data)
+    assert data["score"] == 100 and data["matched"] == 25
+    assert data["summary"] in report and "已說明年度實績" in data["summary"]
+    assert data["kpis"] == [("全公司用電量","150 MWh",1)]
+    app = AppTest.from_string(
+        "import streamlit as st\nfrom sustainability.pdf_dashboard import show_dashboard\n"
+        "show_dashboard(st.session_state.data)"
+    )
+    app.session_state.data = data
+    app.run()
+    assert not app.exception and len(app.get("progress")) == 8
+    assert app.get("link_button")[0].proto.url in report
+    rows[2]["conflict"] = "內文 150 MWh 與附表 180 MWh 不一致"
+    report = render(reply, [quote], {}, dashboard=data)
+    assert data["score"] is None and data["categories"][1][1] is None
+    assert not data["kpis"] and rows[2]["conflict"] in report

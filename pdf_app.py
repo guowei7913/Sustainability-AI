@@ -7,6 +7,7 @@ import streamlit as st
 
 from sustainability.pdf_wrapper import analyze_pdf, pages
 from sustainability.provider import reserve_call
+from sustainability.pdf_dashboard import show_dashboard
 
 
 @st.cache_resource
@@ -35,6 +36,7 @@ digest=hashlib.sha256(upload.getbuffer()).hexdigest() if upload else ""
 if st.session_state.get("document_id")!=digest or "pdf_error" not in st.session_state:
     st.session_state.document_id=digest
     st.session_state.pop("report",None)
+    st.session_state.pop("dashboard",None)
     st.session_state.pdf_error="無法確認 PDF 格式，請重新選擇文件。" if upload else ""
     if upload:
         try:
@@ -62,11 +64,16 @@ if st.button("開始分析",type="primary",disabled=not (enabled and valid_pdf a
             reserve_call()
             st.session_state.last=monotonic()
             with st.spinner("正在閱讀原始 PDF 並核對評分與引文…"):
-                st.session_state.report=analyze_pdf(upload.getvalue(),key)
+                dashboard = {}
+                st.session_state.report=analyze_pdf(upload.getvalue(),key,dashboard=dashboard)
+                st.session_state.dashboard = dashboard
         except ValueError as exc:
             st.error(str(exc))
         finally:
             slot.release()
 if "report" in st.session_state:
-    st.text(st.session_state.report)
+    if st.session_state.get("dashboard"):
+        show_dashboard(st.session_state.dashboard)
+    else:
+        st.text(st.session_state.report)
     st.download_button("下載 Markdown 報告",st.session_state.report,"文件評估.md","text/markdown")
