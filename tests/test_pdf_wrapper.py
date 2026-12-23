@@ -72,6 +72,34 @@ def test_wrapper_starts_disabled(monkeypatch):
     assert not app.exception and app.button[0].disabled
 
 
+def test_pdf_rerun_only_reuses_completed_validation(monkeypatch):
+    from io import BytesIO
+    import streamlit as st
+    from reportlab.pdfgen.canvas import Canvas
+    from sustainability.pdf_wrapper import pages
+
+    monkeypatch.setenv("GEMINI_FREE_PDF_ENABLED", "0")
+    buffer = BytesIO()
+    pdf = Canvas(buffer)
+    pdf.drawString(20, 50, "PDF validation")
+    pdf.save()
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "pdf_app.py")).run()
+    assert ".stMain" in app.get("html")[0].proto.body
+
+    def interrupted(data):
+        pages(data)
+        if not st.session_state.get("interrupted"):
+            st.session_state.interrupted = True
+            st.rerun()
+
+    with patch("sustainability.pdf_wrapper.pages", side_effect=interrupted) as parser:
+        app.get("file_uploader")[0].upload("valid.pdf", buffer.getvalue()).run()
+        app.run()
+        assert not app.error and not app.exception and parser.call_count == 2
+    app.get("file_uploader")[0].upload("invalid.pdf", b"%PDF-1.7 broken", "application/pdf").run()
+    assert app.error and app.button[0].disabled
+
+
 def test_dashboard_separates_score_from_matches_and_withholds_conflicts():
     quote = "2024 全公司用電量 150 MWh"
     rows = [dict(criterion=c, status="充分", reason="已說明年度實績", page=1,

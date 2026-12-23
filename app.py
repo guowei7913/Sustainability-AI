@@ -1,6 +1,7 @@
 """企業永續與碳管理分析平台。"""
 import streamlit as st
 import base64
+from pathlib import Path
 
 from sustainability.automatic import consolidated, evaluate, semantic
 from sustainability.provider import GeminiProvider
@@ -8,7 +9,7 @@ from sustainability.reports import export, snapshot
 from sustainability.worker import run
 
 st.set_page_config(page_title="Sustainability AI｜企業永續與碳管理分析平台", layout="centered")
-st.html("sustainability/style.css")
+st.html(Path(__file__).resolve().parent / "sustainability" / "style.css")
 st.title("Sustainability AI")
 st.caption("企業永續與碳管理分析平台")
 try:

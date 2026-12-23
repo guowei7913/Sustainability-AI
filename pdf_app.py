@@ -1,5 +1,6 @@
 import hashlib
 import os
+from pathlib import Path
 from threading import BoundedSemaphore
 from time import monotonic
 
@@ -25,7 +26,7 @@ def setting(name):
 
 
 st.set_page_config(page_title="Sustainability AI｜PDF 評估")
-st.html("sustainability/style.css")
+st.html(Path(__file__).resolve().parent / "sustainability" / "style.css")
 st.title("Sustainability AI")
 st.write("上傳公開永續報告或溫室氣體盤查 PDF，查看揭露品質分數、原文證據與改善建議。此入口僅支援 PDF。")
 upload=st.file_uploader("選擇 PDF（最多 24 MiB、500 頁）",type=["pdf"],max_upload_size=24)
@@ -34,21 +35,22 @@ enabled=setting("GEMINI_FREE_PDF_ENABLED")=="1" and bool(key)
 if not enabled:
     st.info("此站尚未啟用 PDF 分析服務。")
 digest=hashlib.sha256(upload.getbuffer()).hexdigest() if upload else ""
-if st.session_state.get("document_id")!=digest or "pdf_error" not in st.session_state:
-    st.session_state.document_id=digest
+validated_id, pdf_error = st.session_state.get("pdf_validation", (None, ""))
+if validated_id != digest:
     st.session_state.pop("report",None)
     st.session_state.pop("dashboard",None)
-    st.session_state.pdf_error="無法確認 PDF 格式，請重新選擇文件。" if upload else ""
+    pdf_error = ""
     if upload:
         try:
             with capacity():
                 pages(upload.getvalue())
-            st.session_state.pdf_error=""
         except ValueError as exc:
-            st.session_state.pdf_error=str(exc)
-valid_pdf=bool(digest) and st.session_state.get("pdf_error")==""
-if st.session_state.get("pdf_error"):
-    st.error(st.session_state.pdf_error)
+            pdf_error = str(exc)
+    # 驗證完成後才一併保存文件識別碼與結果，避免重新執行時沿用中斷狀態。
+    st.session_state.pdf_validation = (digest, pdf_error)
+valid_pdf = bool(digest) and not pdf_error
+if pdf_error:
+    st.error(pdf_error)
 st.write("開始分析後，完整 PDF 會送至 AI 平台中分析。免費服務可能使用輸入與回覆改善產品。")
 with st.expander("隱私與資料處理聲明", expanded=False):
     st.write("使用資格：須年滿 18 歲，目前在台灣以專業用途進行教育活動，並有權將完整文件傳送給第三方 AI 分析服務。免費服務可能保留輸入與回覆，並由人工審閱。")
