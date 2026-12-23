@@ -24,6 +24,23 @@ def test_arithmetic_and_deductions(kind,rubric):
     assert "保留總分" in render(reply,[quote],{})
 
 
+def test_unmatched_chart_and_missing_page_preserve_findings():
+    chart = dict(criterion="排放績效與單位", status="部分", reason="只有合計排放量",
+                 advice="分列範疇一及二", page=1, quote="圖表摘述：合計 30 tCO₂e")
+    reply = {"type":"永續報告書", "profile":{"年度":{"value":"2024","page":1,"quote":"2024"}},
+             "checks":[chart], "comparisons":[dict(chart, source="S1")]}
+    registry = {"S1":dict(title="測試規範", section="測試章節", version="2024",
+                          obligation="自願", url="https://example.org/standard")}
+    report = render(reply, ["2024"], registry)
+    for text in ("年度：2024", "未獨立核實", "AI 暫評 7.5／15", "保留總分",
+                 "文字相符的權重為 0", "分列範疇一及二", "https://example.org/standard"):
+        assert text in report
+    chart["page"] = 99
+    report = render(reply, ["2024"], registry)
+    assert "已評權重 0／100" in report and "PDF 第 99 頁" not in report
+    assert "只有合計排放量" in report and "分列範疇一及二" in report
+
+
 def test_failures():
     assert "不予評分" in render({"type":"不相關"},[],{})
     with pytest.raises(ValueError,match="金鑰"):

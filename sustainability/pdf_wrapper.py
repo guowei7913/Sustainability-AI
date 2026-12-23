@@ -71,69 +71,115 @@ def render(reply, original, registry):
         raise ValueError("分類或評分回覆無效。")
     rubric=RUBRICS[kind]
     normalized=[norm(page) for page in original]
-    def cited(row):
-        if not isinstance(row,dict):
-            return False
-        page,quote=row.get("page"),row.get("quote")
-        return (type(page) is int and 1<=page<=len(original) and isinstance(quote,str)
-                and 5<=len(norm(quote))<=220 and norm(quote) in normalized[page-1])
-    def short(row,key):
-        val=row.get(key)
-        return val.strip()[:700] if isinstance(val,str) else ""
-    info=reply.get("profile",{})
-    lines=[]
-    if isinstance(info,dict):
-        for label in ("公司","年度","邊界"):
-            row=info.get(label)
-            lines.append(f"- {label}："+(f"{short(row,'value')}（PDF 第 {row['page']} 頁：{row['quote']}）" if cited(row) else "證據不足"))
-    earned=Decimal(0)
-    applicable=100
-    covered=Decimal(0)
-    scores=[]
-    for category,weight,*criteria in rubric:
-        got=Decimal(0)
-        cap=Decimal(weight)
-        assessed=Decimal(0)
+    def field(row, key):
+        value = row.get(key) if isinstance(row, dict) else None
+        return value.strip() if isinstance(value, str) else ""
+
+    def evidence(row):
+        page = row.get("page")
+        quote = field(row, "quote")
+        if type(page) is not int or not 1 <= page <= len(original):
+            return "頁碼缺漏或超出範圍，未獨立核實", False, False
+        location = f"PDF 第 {page} 頁"
+        if not quote:
+            return f"{location}，缺少佐證，未獨立核實", False, False
+        matched = not quote.startswith("圖表摘述") and len(norm(quote)) >= 5 and norm(quote) in normalized[page-1]
+        label = "文字相符" if matched else "AI 摘述或文字未匹配，未獨立核實"
+        return f"{location}，{label}：{quote}", True, matched
+
+    info = reply.get("profile")
+    lines = ["", "## 報告基本資料"]
+    for label in ("公司", "年度", "邊界"):
+        row = info.get(label) if isinstance(info, dict) else None
+        if isinstance(row, dict):
+            lines.append(f"- {label}：{field(row,'value') or '待確認'}（{evidence(row)[0]}）")
+        else:
+            lines.append(f"- {label}：{row if isinstance(row,str) and row else '待確認'}（未獨立核實）")
+
+    earned = covered = matched_weight = Decimal(0)
+    applicable = Decimal(100)
+    scores = []
+    rates = {"充分": Decimal(1), "部分": Decimal("0.5"), "明示缺失": Decimal(0)}
+    checks = [r for r in reply["checks"] if isinstance(r, dict)]
+    used = set()
+    for category, weight, *criteria in rubric:
+        got = assessed = Decimal(0)
+        cap = Decimal(weight)
+        part = cap / 2
         lines.append(f"\n### {category}")
         for criterion in criteria:
-            matches=[r for r in reply["checks"] if isinstance(r,dict) and r.get("criterion")==criterion]
-            row=matches[0] if len(matches)==1 else {}
-            status=row.get("status")
-            reason,advice=short(row,"reason"),short(row,"advice")
-            quote=row.get("quote","")
-            heading_only = isinstance(quote,str) and (re.fullmatch(r"(?:FY\d{2,4}\s*)+",quote.strip(),re.I)
-                or (re.match(r"^(?:table|figure|表|圖)\s*\d+",quote.strip(),re.I)
-                    and not re.search(r"\b\d+[,.]\d+|\d+%",quote)))
-            if heading_only or not cited(row) or status not in ("充分","部分","明示缺失","不適用") or not reason or (status in ("部分","明示缺失") and not advice):
-                lines.append(f"- {criterion}：證據不足，保留分數。")
+            matches = [r for r in checks if norm(field(r,"criterion")) == norm(criterion)]
+            if len(matches) != 1:
+                lines.append(f"- {criterion}：資料缺漏或重複，保留分數。")
                 continue
-            part=Decimal(weight)/2
-            if status=="不適用":
-                cap-=part
-                applicable-=part
-            else:
-                assessed+=part
-                got+=part*{"充分":1,"部分":Decimal(".5"),"明示缺失":0}[status]
-            lines.append(f"- {criterion}｜{status}。{reason}（PDF 第 {row['page']} 頁：「{row['quote']}」）")
+            row = matches[0]
+            used.add(criterion)
+            status = field(row,"status")
+            reason, advice = field(row,"reason"), field(row,"advice")
+            citation, located, matched = evidence(row)
+            quote = field(row,"quote")
+            heading = re.fullmatch(r"(?:FY\d{2,4}\s*)+|(?:table|figure|表|圖)\s*\d+[^0-9]*",quote,re.I)
+            result = "保留分數"
+            if located and not heading and reason:
+                if status == "不適用" and matched:
+                    cap -= part
+                    applicable -= part
+                    result = "排除權重"
+                elif status in rates and (status == "充分" or advice):
+                    points = part * rates[status]
+                    got += points
+                    assessed += part
+                    if matched:
+                        matched_weight += part
+                    result = f"AI 暫評 {points:g}／{part:g}"
+            lines.append(f"- {criterion}｜AI 判讀：{status or '待確認'}｜{result}。{reason}")
+            lines.append(f"  - 佐證：{citation}")
             if advice:
                 lines.append(f"  - 改善建議：{advice}")
-        earned+=got
-        covered+=assessed
-        scores.append(f"- {category}："+(f"{got:g}／{cap:g}" if assessed==cap and cap else f"已核對權重 {assessed:g}／{cap:g}，不給類別總分"))
-    total=f"{earned*100/applicable:.1f}／100" if applicable and covered==applicable else "保留總分"
-    lines.append("\n### 台灣與國際規範")
-    comparisons=reply.get("comparisons",[])
-    usable=False
+        earned += got
+        covered += assessed
+        if assessed == cap and cap:
+            scores.append(f"- {category}：{got:g}／{cap:g}")
+        elif assessed:
+            scores.append(f"- {category}：已評部分 {got:g}／{assessed:g}，另有 {cap-assessed:g} 權重待確認")
+        else:
+            scores.append(f"- {category}："+("待確認" if cap else "不適用"))
+
+    for row in checks:
+        if norm(field(row,"criterion")) not in used:
+            lines.append(f"\n- 未納入計分的分析｜{field(row,'criterion')}：{field(row,'reason')}（{evidence(row)[0]}）")
+            if field(row,"advice"):
+                lines.append(f"  - 改善建議：{field(row,'advice')}")
+
+    total = "保留總分"
+    if applicable and covered == applicable:
+        total = f"AI 暫評 {earned*100/applicable:.1f}／100"
+        if matched_weight < covered:
+            total += "（含未核實佐證，保留總分至人工確認）"
+    lines.append("\n## 台灣與國際規範")
+    comparisons = reply.get("comparisons")
+    count = 0
     for row in comparisons if isinstance(comparisons,list) else []:
-        if not cited(row) or not isinstance(row.get("source"),str) or row["source"] not in registry or not short(row,"reason"):
+        reason = field(row,"reason")
+        if not reason:
             continue
-        src=registry[row["source"]]
-        lines.append(f"- {short(row,'reason')}（第 {row['page']} 頁：「{row['quote']}」）。{src['title']}，{src['section']}，{src['version']}，{src['obligation']}。{src['url']}")
-        usable=True
-    if not usable:
-        lines.append("缺乏可核對的適用條件或來源。")
-    return "\n".join(["# Sustainability AI",f"## {kind}｜{total}",f"自訂揭露品質評估。已核對權重 {covered:g}／{applicable:g}；其餘保留。非官方 ESG 評等或合規認證。",
-                      short(reply,"summary") or "本次分析僅採用可核對引文的指標；各項發現與改善步驟如下。",*scores,*lines,"\n### 限制","引文經文字層比對；僅有圖像且無法交叉核對者不計分。判讀與準則適用性仍有不確定性。"])
+        count += 1
+        src = registry.get(field(row,"source"))
+        lines.append(f"- {reason}（{evidence(row)[0]}）")
+        if src:
+            lines.append(f"  - [{src['title']}]({src['url']})，{src['section']}，{src['version']}，{src['obligation']}。")
+        else:
+            lines.append("  - 官方來源無法核對，法規解讀待確認。")
+    if not count:
+        lines.append("缺乏可核對的比較資料。")
+    return "\n".join([
+        "# Sustainability AI", "", f"## {kind}｜{total}", "", "## 執行摘要",
+        field(reply,"summary") or "未提供摘要。", "", "## 揭露品質評分（AI 暫評）",
+        f"已評權重 {covered:g}／{applicable:g}，其中引文與指定頁文字相符的權重為 {matched_weight:g}。",
+        "各類兩項等權。充分、部分、明示缺失分別計全分、半分、零分。證據不足保留分數，已核對的不適用項目排除後換算。", "",
+        *scores, *lines, "", "## 判讀限制",
+        "摘要與評分為 AI 判讀。文字相符僅表示該頁出現引文。未獨立核實的圖表或摘述可能納入暫評，請按頁核對。未找到資料不代表確有缺失。本評估不構成官方 ESG 評等或合規認證。"
+    ])
 
 
 def analyze_pdf(data,key):
@@ -147,7 +193,7 @@ def analyze_pdf(data,key):
         with genai.Client(api_key=key,vertexai=False,http_options=types.HttpOptions(
                 timeout=90000,retry_options=types.HttpRetryOptions(attempts=1))) as client:
             response=client.models.generate_content(model=MODEL,contents=[prompt,types.Part.from_bytes(data=data,mime_type="application/pdf")],
-                config=types.GenerateContentConfig(temperature=0,response_mime_type="application/json",max_output_tokens=10000))
+                config=types.GenerateContentConfig(temperature=0,response_mime_type="application/json",max_output_tokens=16384))
             if not response.candidates or response.candidates[0].finish_reason != types.FinishReason.STOP:
                 raise ValueError("模型未完成文件分析。")
             reply=json.loads(response.text)
