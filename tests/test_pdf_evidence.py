@@ -5,7 +5,7 @@ from google.genai import types
 
 from sustainability.pdf_checks import CRITERIA
 from sustainability.pdf_evidence import response_schema
-from sustainability.pdf_wrapper import analyze_pdf, render
+from sustainability.pdf_wrapper import analyze_pdf, verify_assessment, markdown
 
 
 QUOTE = "2025年納入母公司與合併子公司"
@@ -17,9 +17,8 @@ def evaluate(**evidence):
                review="第2頁附註逐一核對，母公司及合併子公司均列入",
                advice="財務部應逐年核對合併名單與報導據點，列示新增或排除原因。")
     row.update(evidence)
-    data = {}
-    output = render({"type":"永續報告書","checks":[row]},["封面",QUOTE,"附錄"],{},
-                    dashboard=data, require_ids=True)
+    data = verify_assessment({"type":"永續報告書","checks":[row]},["封面",QUOTE,"附錄"],{},require_ids=True)
+    output = markdown(data)
     assert len(data["findings"]) == 12
     assert data["findings"]["D1"]["citation"] in output
     return data, output

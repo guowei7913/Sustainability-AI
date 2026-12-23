@@ -1,11 +1,11 @@
 import pytest
 
 from sustainability.pdf_checks import CRITERIA, citation
-from sustainability.pdf_wrapper import assessment, markdown, render
+from sustainability.pdf_wrapper import verify_assessment, markdown, render
 
 
 def assess(rows, pages, **fields):
-    return assessment(dict(type="永續報告書",checks=rows,**fields), pages, {}, require_ids=True)
+    return verify_assessment(dict(type="永續報告書",checks=rows,**fields), pages, {}, require_ids=True)
 
 
 def check(code, quote, **changes):
@@ -112,7 +112,7 @@ def test_later_version_and_voluntary_standard():
     registry = {r["publisher"]:r for r in sources()[:2]}
     reply = dict(type="永續報告書",profile={"年度":2024},checks=[],
                  comparisons=[dict(source=k,reason="符合規定",page=1,quote="引用準則索引") for k in registry])
-    data = assessment(reply,["引用準則索引"],registry)
+    data = verify_assessment(reply,["引用準則索引"],registry)
     report = markdown(data)
     assert "僅作後續改善參考" in report and "上市公司" in report
     assert "自願" in report and "2023-01-01" in report and "符合規定" not in report

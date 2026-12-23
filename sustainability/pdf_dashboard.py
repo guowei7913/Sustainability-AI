@@ -83,7 +83,7 @@ def show_dashboard(data):
     if matched < data["covered"]:
         st.warning(f'暫評含 {data["covered"]-matched:g} 權重的未核實佐證，請對照原始 PDF。')
     if data["conflicts"]:
-        st.warning("有數據或佐證待核對，相關項目暫停計分。請查看「揭露缺失與待查事項」。")
+        st.warning("有數據或佐證待核對，保留 AI 暫評，未經認證。請查看「揭露缺失與待查事項」。")
     if data["kpis"]:
         with st.container(horizontal=True):
             for label, value, page in data["kpis"]:
@@ -132,6 +132,9 @@ def show_dashboard(data):
                 st.caption("官方來源無法核對，法規解讀待確認。")
         st.caption(f"適用性初篩（{len(data['screening'])} 項）")
         st.text("\n".join(data["screening"]))
+    if data.get("verification"):
+        with st.expander("本機嚴格核對（補充）", expanded=False):
+            st.text("\n".join(data["verification"]))
     with st.expander("評估限制"):
         st.text(data["limits"])
         st.caption("請對照原頁確認亂碼與數值單位。用水體積與重量須有換算依據，分組平均時數須按各組人數加權，不能直接相加。報告書確信與溫室氣體盤查查驗須分別核對範圍。")

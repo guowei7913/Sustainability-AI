@@ -103,7 +103,64 @@ def norm(value):
     return "".join(unicodedata.normalize("NFKC",value).split())
 
 
-def assessment(reply, original, registry, *, require_ids=False):
+RATES = {"充分": Decimal(1), "部分": Decimal("0.5"), "明示缺失": Decimal(0)}
+
+
+def _points(status, weight):
+    return weight * RATES[status] if status in RATES else None
+
+
+def _group(kind,checks,require_ids):
+    rubric = RUBRICS[kind]
+    ids = {name: code for code,name in CRITERIA.items()} if kind == "永續報告書" else {}
+    with_ids = bool(ids) and (require_ids or any("id" in row for row in checks))
+    grouped = {}
+    unused = []
+    names = {norm(name):name for _,_,*criteria in rubric for name in criteria}
+    for row in checks:
+        code = field(row, "id")
+        name = names.get(norm(field(row,"criterion")))
+        if with_ids:
+            expected = CRITERIA.get(code)
+            if not expected or (row.get("criterion") and name != expected) or (
+                    row.get("category") and not any(row["category"] == cat and expected in pair
+                                                   for cat, _, *pair in rubric)):
+                unused.append((row,"識別碼缺漏或對應錯誤"))
+                if expected:
+                    grouped.setdefault(expected, []).append(None)
+                continue
+            name = expected
+        if name:
+            grouped.setdefault(name, []).append(row)
+        else:
+            unused.append((row,"無法對應子項"))
+    return ids,with_ids,grouped,unused
+
+
+def _category(category,got,assessed,cap,lines):
+    if assessed == cap and cap:
+        detail = f"{category}：{got:g}／{cap:g}"
+    elif assessed:
+        detail = f"{category}：已評部分 {got:g}／{assessed:g}，另有 {cap-assessed:g} 權重待確認"
+    else:
+        detail = f"{category}："+("待確認" if cap else "不適用")
+    percent = float(got * 100 / cap) if cap and assessed == cap else None
+    return category, percent, detail, lines
+
+
+def _total(earned,covered,applicable,matched_weight):
+    total = f"已評小計 {earned:g}／{covered:g}，保留總分待確認" if covered else "尚無可計分項目，保留總分"
+    score = None
+    if applicable and covered == applicable:
+        score = float(round(earned*100/applicable, 1))
+        total = f"AI 暫評 {score:.1f}／100"
+        if matched_weight < covered:
+            total += "（含未核實佐證）"
+    return score,total
+
+
+def verify_assessment(reply, original, registry, *, require_ids=False):
+    """既有嚴格覆核。僅供查證，不能回寫模型評級或主報告敘述。"""
     if not isinstance(reply,dict):
         raise ValueError("模型未提供有效報告。")
     kind=reply.get("type")
@@ -175,32 +232,10 @@ def assessment(reply, original, registry, *, require_ids=False):
         summary = "數據待查：" + " ".join(warnings) + "\n" + summary
     earned = covered = matched_weight = Decimal(0)
     applicable = Decimal(100)
-    rates = {"充分": Decimal(1), "部分": Decimal("0.5"), "明示缺失": Decimal(0)}
     quotation_weight = sufficient_weight = Decimal(0)
-    ids = {name: code for code,name in CRITERIA.items()} if kind == "永續報告書" else {}
-    with_ids = bool(ids) and (require_ids or any("id" in row for row in checks))
-    grouped = {}
-    unused = []
+    ids,with_ids,grouped,unused = _group(kind,checks,require_ids)
     findings = {}
     diagnostics = Counter()
-    names = {norm(name):name for _,_,*criteria in rubric for name in criteria}
-    for row in checks:
-        code = field(row, "id")
-        name = names.get(norm(field(row,"criterion")))
-        if with_ids:
-            expected = CRITERIA.get(code)
-            if not expected or (row.get("criterion") and name != expected) or (
-                    row.get("category") and not any(row["category"] == cat and expected in pair
-                                                   for cat, _, *pair in rubric)):
-                unused.append((row,"識別碼缺漏或對應錯誤"))
-                if expected:
-                    grouped.setdefault(expected, []).append(None)
-                continue
-            name = expected
-        if name:
-            grouped.setdefault(name, []).append(row)
-        else:
-            unused.append((row,"無法對應子項"))
     for category, weight, *criteria in rubric:
         got = assessed = Decimal(0)
         cap = Decimal(weight)
@@ -330,7 +365,7 @@ def assessment(reply, original, registry, *, require_ids=False):
                     advice = "請永續編製單位以簽署版確信意見書及標的附表逐項核對指標、涵蓋實體、保證等級及除外項目，另列溫室氣體查驗範圍。（補證與核對）"
             review = field(row,"review")
             if not conflict and located and review.startswith(("重大風險｜","當年未達｜","揭露限制｜")):
-                ai_priorities.append(f"AI 判讀，待核實｜{review}（{citation}）{advice}")
+                ai_priorities.append(f"AI 判讀，待核實｜{review} {advice}")
             if advice and not any(a.partition("：")[2] == advice for a in actions):
                 actions.append(f"{criterion}：{advice}")
             missing_proof = status == "明示缺失" and not (confirmed if with_ids else matched)
@@ -339,14 +374,14 @@ def assessment(reply, original, registry, *, require_ids=False):
                     cap -= part
                     applicable -= part
                     result = "排除權重"
-                elif status in rates and (with_ids or status == "充分" or advice):
-                    points = part * rates[status]
+                elif status in RATES and (with_ids or status == "充分" or advice):
+                    points = _points(status,part)
                     got += points
                     assessed += part
                     if verified_quotes:
                         matched_weight += part
                     result = f"AI 暫評 {points:g}／{part:g}"
-            final_status = "證據不足" if points is None and status in rates else status
+            final_status = "證據不足" if points is None and status in RATES else status
             evidence_label = ("發現數據差異" if code in discrepancies else "佐證待核對" if conflict else
                               "不適用" if result=="排除權重" else
                               "原文相符" if sufficient or (not with_ids and matched) else
@@ -354,6 +389,7 @@ def assessment(reply, original, registry, *, require_ids=False):
                               "AI 判讀，尚未核實" if located and any(provided) else "證據不足")
             findings[code] = dict(criterion=criterion, points=points, status=final_status, evidence_label=evidence_label, model_status=model_status, matched=matched,
                                   sufficient=sufficient, conflict_status=state, missing=missing, references=references,
+                                  verified_missing=verified_missing, has_match=bool(verified_quotes),
                                   citation=citation, reason=display_reason, advice=advice, conflict=conflict, result=result)
             judgement = status or "待確認"
             if with_ids and status in ("充分","明示缺失","部分") and points is None:
@@ -386,14 +422,7 @@ def assessment(reply, original, registry, *, require_ids=False):
                 lines.append(f"  - 改善建議：{advice}")
         earned += got
         covered += assessed
-        if assessed == cap and cap:
-            detail = f"{category}：{got:g}／{cap:g}"
-        elif assessed:
-            detail = f"{category}：已評部分 {got:g}／{assessed:g}，另有 {cap-assessed:g} 權重待確認"
-        else:
-            detail = f"{category}："+("待確認" if cap else "不適用")
-        percent = float(got * 100 / cap) if cap and assessed == cap else None
-        categories.append((category, percent, detail, lines))
+        categories.append(_category(category,got,assessed,cap,lines))
 
     if checks:
         diagnostics["checks"] = len(checks)
@@ -404,13 +433,7 @@ def assessment(reply, original, registry, *, require_ids=False):
         extra.append(f"- {issue}｜{field(row,'id')} {field(row,'criterion')}：{qualify(field(row,'reason'))}（{evidence(row)[0]}）")
         if field(row,"advice"):
             extra.append(f"  - 改善建議：{qualify(field(row,'advice'))}")
-    total = f"已評小計 {earned:g}／{covered:g}，保留總分待確認" if covered else "尚無可計分項目，保留總分"
-    score = None
-    if applicable and covered == applicable:
-        score = float(round(earned*100/applicable, 1))
-        total = f"AI 暫評 {score:.1f}／100"
-        if matched_weight < covered:
-            total += "（含未核實佐證，保留總分至人工確認）"
+    score,total = _total(earned,covered,applicable,matched_weight)
     comparisons = reply.get("comparisons")
     for row in comparisons if isinstance(comparisons,list) else []:
         reason = qualify(field(row,"reason"))
@@ -475,12 +498,191 @@ def assessment(reply, original, registry, *, require_ids=False):
     if with_ids and covered:
         limits += " 暫評依具體判讀及可定位佐證計分，部分相符或未核實時仍需回查原頁。"
 
-    return dict(kind=kind, version=VERSION, screening=screened, coverage=coverage, facts=facts, priorities=priorities,
+    return dict(warnings=warnings,table_notes=table_notes, alerts=alerts, progress=progress, parent=parent,
+                kind=kind, version=VERSION, screening=screened, coverage=coverage, facts=facts, priorities=priorities,
                 profile=profile, basic=basic, score=score, covered=covered, earned=earned, corrections=corrections,
                 matched=matched_weight, quotation_weight=quotation_weight, sufficient_weight=sufficient_weight,
                 applicable=applicable, categories=categories, findings=findings,
                 summary=summary, gaps=gaps, actions=actions, conflicts=conflicts, total=total,
                 comparisons=comparison_details, extra=extra, limits=limits, kpis=kpis)
+
+
+def _model_report(reply, original, registry, local, require_ids):
+    """顯示原始評級；只沿用量表加總。核對結果只影響警示及引文統計。"""
+    kind = reply["type"]
+    rows = [r for r in (reply.get("checks") or []) if isinstance(r,dict)]
+    ids,with_ids,grouped,unused = _group(kind,rows,require_ids)
+    findings, categories, actions, priorities, notes = {}, [], [], [], []
+    earned = covered = matched = Decimal(0)
+    applicable = Decimal(100)
+    if not local:
+        notes.append("本機核對未完成。下列內容均為 AI 判讀，請回查 PDF 原頁。")
+    for category,weight,*criteria in RUBRICS[kind]:
+        cap = Decimal(weight)
+        part = cap/2
+        got = assessed = Decimal(0)
+        lines = []
+        for criterion in criteria:
+            code = ids.get(criterion,criterion)
+            matches = grouped.get(criterion,[])
+            item = local.get("findings",{}).get(code,{})
+            if len(matches)!=1 or matches[0] is None:
+                issue = "缺漏" if not matches else ("重複" if len(matches)>1 else "對應錯誤")
+                findings[code] = dict(criterion=criterion,issue=issue,points=None)
+                lines.append(f"- {code} {criterion}：資料{issue}，保留分數。")
+                unused.extend((r,issue) for r in matches if r)
+                continue
+            row = matches[0]
+            status = field(row,"status")
+            points = _points(status,part)
+            result = "保留分數"
+            if status=="不適用":
+                cap -= part
+                applicable -= part
+                result = "排除權重"
+            elif points is not None:
+                result = f"AI 暫評 {points:g}／{part:g}"
+                got += points
+                assessed += part
+                if item.get("has_match"):
+                    matched += part
+            title = f"{code} {criterion}" if ids else criterion
+            reason = field(row,"reason")
+            lines.append(f"- {title}｜AI 判讀：{status or '待確認'}｜{result}。{reason}")
+            _,dispute = conflict_state(row)
+            warning = item.get("conflict") or dispute
+            if not local:
+                warning = "本機核對未完成。"+dispute
+            fixes = [msg for msg in local.get("corrections",[]) if code in msg]
+            if code=="E1" and local.get("parent"):
+                fixes.append("原表欄位核對："+local["parent"])
+            if fixes:
+                warning = " ".join(filter(None,[warning,*fixes]))
+            missing = item.get("verified_missing",[])
+            if not warning and item.get("missing"):
+                warning = "目前引文未能支持："+"、".join(item["missing"])
+            elif not warning and item.get("evidence_label") not in ("原文相符","不適用"):
+                warning = "未獨立核實"+("："+"、".join(missing) if missing else "，請回查原頁。")
+            elif not warning and with_ids and points is not None and not field(row,"review"):
+                warning = "模型未提供缺口檢視，評級理由仍待核對。"
+            if dispute and dispute not in warning:
+                warning += " "+dispute
+            if warning:
+                lines.append(f"  - ⚠ 本機提醒：{warning}（保留 AI 原判）")
+            if not reason:
+                lines.append("  - ⚠ 模型未提供評分理由。")
+            for key,label in (("basis","評估依據"),("consistency","一致性"),("review","缺口檢視"),("advice","改善建議")):
+                value = field(row,key)
+                if key=="consistency":
+                    value = qualify(value)
+                if value:
+                    lines.append(f"  - {label}：{value}")
+            advice, review = field(row,"advice"), field(row,"review")
+            if advice:
+                actions.append(f"{title}：{advice}")
+            if review.startswith(("重大風險｜","當年未達｜","揭露限制｜")) or status in ("部分","明示缺失","證據不足"):
+                priorities.append(f"AI 判讀｜{title}：{review or reason} {advice}".rstrip())
+            if item.get("conflict") or dispute:
+                priorities.append(f"待核實｜{title}：{warning}")
+            # 主文只列模型在本項明列的來源，不把自動找回的引文配給其他發現。
+            support = row.get("support")
+            refs = [row]+(support if isinstance(support,list) else [])
+            seen = set()
+            for ref in refs:
+                page,quote = field_page(ref,original),field(ref,"quote")
+                if (not page and not quote) or (page,quote) in seen:
+                    continue
+                seen.add((page,quote))
+                label = "AI 引用（評分依據）" if ref is row else "補充佐證（"+(field(ref,"purpose") or "其他")+"）"
+                lines.append(f"  - {label}：{page or '頁碼待確認'}")
+                if not local and quote:
+                    notes.append(f"{title}｜模型提供，未核實：{quote}")
+            label = item.get("evidence_label","尚未核實")
+            lines.append(f"  - 本機核對：{label}")
+            notes.append(f"{title}｜{label}。{warning or ''}")
+            if missing:
+                notes.append("  - 必要證據待查："+"、".join(missing))
+            if item.get("citation"):
+                notes.append("  - "+item["citation"])
+            for purpose,note,_,_ in item.get("references",[]):
+                notes.append(f"  - {purpose or '補充佐證'}：{note}")
+            findings[code] = dict(item,criterion=criterion,status=status,model_status=status,points=points,
+                                  reason=reason,advice=advice,result=result,warning=warning)
+        categories.append(_category(category,got,assessed,cap,lines))
+        covered += assessed
+        earned += got
+    score,total = _total(earned,covered,applicable,matched)
+    raw_profile = reply.get("profile")
+    raw_profile = raw_profile if isinstance(raw_profile,dict) else {}
+    profile = local.get("profile") or {k:field(raw_profile.get(k),"value") or field(raw_profile,k) or "待確認"
+                                       for k in ("公司","年度","邊界")}
+    basic = list(local.get("basic",[])) or [f"- {k}：{v}（AI 判讀）" for k,v in profile.items()]
+    kpis = local.get("kpis",[])
+    for metric in reply.get("kpis") or []:
+        label,value = field(metric,"label"),field(metric,"value")
+        if label and value and not any((label,value)==pair[:2] for pair in kpis):
+            basic.append(f"- AI 指標，未核實｜{label}：{value}（{field_page(metric,original) or '頁碼待確認'}）")
+    comparisons = []
+    checked = iter(local.get("comparisons",[]))
+    for row in reply.get("comparisons") or []:
+        reason = field(row,"reason")
+        if not reason:
+            continue
+        check,source = next(checked,("",None))
+        if not local:
+            source = registry.get(field(row,"source"))
+        requirement = field(row,"requirement")
+        warning = "" if source and local else "⚠ 來源與條次尚待核對。"
+        if "合規主張尚未核實" in check:
+            warning = "⚠ 合規主張尚未核實。"
+        comparisons.append((f"AI 比較，非合規認證｜{requirement} {reason} {field_page(row,original)} {warning}",source))
+        if check:
+            notes.append(check)
+    summary = field(reply,"summary")
+    if not summary or summary in ("未提供摘要。","未提供摘要","無"):
+        summary = "模型未提供摘要，以下摘錄逐項判讀。\n"+"\n".join(
+            f"{code}：{item['reason']}" for code,item in findings.items() if item.get("reason"))
+    if local:
+        alerts = list(dict.fromkeys([*local["warnings"],*local["corrections"],*local["table_notes"],*local["progress"]]))
+        if alerts:
+            summary += "\n\n⚠ 本機對照提醒，若與 AI 敘述不同請以原頁為準。\n"+"\n".join(alerts)
+        if local["conflicts"]:
+            summary += "\n⚠ 部分數據或佐證有疑義，請對照逐項警示及本機核對。"
+        notes.extend(local["conflicts"])
+        notes.extend(fact+action for fact,action in local["alerts"])
+        notes.extend(local["actions"])
+
+    else:
+        summary += "\n⚠ 本機核對未完成，以上內容未獨立核實。"
+    confidence = (f"本機引文相符權重 {local['quotation_weight']:g}｜必要證據涵蓋 {local['sufficient_weight']:g}"
+                  if local else "本機核對未完成")
+    coverage = f"AI 已評 {covered:g}／{applicable:g}｜{confidence}。AI 暫評非合規認證。"
+    return dict(kind=kind,version=VERSION,profile=profile,basic=basic,summary=summary,score=score,total=total,
+                applicable=applicable,covered=covered,earned=earned,matched=matched,coverage=coverage,
+                categories=categories,findings=findings,actions=actions,priorities=priorities,kpis=kpis,
+                extra=[f"{issue}｜{field(r,'criterion')}：{field(r,'reason')} {field(r,'advice')}" for r,issue in unused],
+                comparisons=comparisons,verification=notes,conflicts=local.get("conflicts",[]),
+                screening=local.get("screening",[]),facts=local.get("facts",{}),
+                quotation_weight=local.get("quotation_weight"),sufficient_weight=local.get("sufficient_weight"),
+                limits="AI 暫評依原始評級換算。引文相符只表示文字出現在 PDF，不等於支持結論。未查閱外部原件，法規適用性僅供初篩。")
+
+
+def field_page(row, original):
+    page = row.get("page") if isinstance(row,dict) else None
+    return f"PDF 第 {page} 頁" if type(page) is int and 1<=page<=len(original) else ""
+
+
+def assessment(reply, original, registry, *, require_ids=False):
+    if not isinstance(reply,dict) or reply.get("type") not in (*RUBRICS,"不相關"):
+        raise ValueError("分類或評分回覆無效。")
+    if reply["type"]=="不相關":
+        return dict(kind="不相關",version=VERSION)
+    try:
+        local = verify_assessment(reply,original,registry,require_ids=require_ids)
+    except Exception:
+        logging.getLogger(__name__).warning("PDF verification unavailable")
+        local = {}
+    return _model_report(reply,original,registry,local,require_ids)
 
 
 def markdown(data):
@@ -490,7 +692,7 @@ def markdown(data):
         "# Sustainability AI", "", f"分析版本 {data['version']}", "", f"## {data['kind']}｜{data['total']}", "", "## 執行摘要",
         data["summary"], "", "## 揭露品質評分（AI 暫評）",
         data["coverage"], "", f"已評權重 {data['covered']:g}／{data['applicable']:g}，其中引文與指定頁文字相符的權重為 {data['matched']:g}。",
-        "各類兩項等權。充分、部分、明示缺失分別計全分、半分、零分。證據不足保留分數，已核對的不適用項目排除後換算。", "",
+        "各類兩項等權。充分、部分、明示缺失分別計全分、半分、零分。證據不足保留分數，AI 判為不適用的項目排除後換算。", "",
     ]
     lines.extend("- " + detail for _,_,detail,_ in data["categories"])
     lines.extend(["", "## 報告基本資料", *data["basic"]])
@@ -511,6 +713,8 @@ def markdown(data):
         lines.append("缺乏可核對的比較資料。")
     lines.extend(["",f"### 適用性初篩（{len(data['screening'])} 項）",""])
     lines.extend("- "+line for line in data["screening"])
+    if data.get("verification"):
+        lines.extend(["", "## 本機嚴格核對（補充）", *data["verification"]])
     return "\n".join([*lines, "", "## 判讀限制", data["limits"]])
 
 

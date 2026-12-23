@@ -16,13 +16,13 @@ def test_arithmetic_and_deductions(kind,rubric):
     rows[0].update(status="部分",advice="補充基準年度及涵蓋據點")
     assert "95.0／100" in render(reply,[quote],{})
     rows[0]["advice"]=""
-    assert "保留總分" in render(reply,[quote],{})
+    assert "95.0／100" in render(reply,[quote],{})
     rows[0].update(status="不適用",reason="此項排除有原文依據")
     assert "100.0／100" in render(reply,[quote],{})
     rows[-1]["page"]=7
-    assert "保留總分" in render(reply,[quote],{})
+    assert "含未核實佐證" in render(reply,[quote],{})
     rows[-1].update(page=1,quote="未曾存在之原文")
-    assert "保留總分" in render(reply,[quote],{})
+    assert "含未核實佐證" in render(reply,[quote],{})
 
 
 def test_unmatched_chart_and_missing_page_preserve_findings():
@@ -38,7 +38,7 @@ def test_unmatched_chart_and_missing_page_preserve_findings():
         assert text in report
     chart["page"] = 99
     report = render(reply, ["2024"], registry)
-    assert "已評權重 0／100" in report and "PDF 第 99 頁" not in report
+    assert "已評權重 15／100" in report and "PDF 第 99 頁" not in report
     assert "只有合計排放量" in report and "分列範疇一及二" in report
 
 
@@ -133,8 +133,11 @@ def test_dashboard_separates_score_from_matches_and_withholds_conflicts():
     assert app.get("link_button")[0].proto.url in report
     rows[2]["conflict"] = "內文 150 MWh 與附表 180 MWh 不一致"
     report = render(reply, [quote], {}, dashboard=data)
-    assert data["score"] is None and data["categories"][1][1] is None
+    assert data["score"] == 100 and data["categories"][1][1] == 100
     assert not data["kpis"] and rows[2]["conflict"] in report
+    assert data["earned"] == data["covered"] == 100
+    rows[2]["status"] = "證據不足"
+    render(reply, [quote], {}, dashboard=data)
     assert data["earned"] == data["covered"] == 85
     partial = radar_svg(data["categories"])
     assert partial.count("<polyline") == 4 and partial.count("<circle") == 5

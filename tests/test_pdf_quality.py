@@ -1,6 +1,6 @@
 from sustainability.catalog import sources
 from sustainability.pdf_checks import CRITERIA
-from sustainability.pdf_wrapper import assessment, markdown
+from sustainability.pdf_wrapper import verify_assessment, markdown
 
 
 def review(code, primary, extra="", **changes):
@@ -11,7 +11,7 @@ def review(code, primary, extra="", **changes):
     if extra:
         row["support"].append(dict(purpose="補充原文",page=2,quote=extra))
     row.update(changes)
-    return assessment(dict(type="永續報告書",checks=[row]),[primary,extra],{},require_ids=True)
+    return verify_assessment(dict(type="永續報告書",checks=[row]),[primary,extra],{},require_ids=True)
 
 
 def test_yageo_generic_statement_and_followup():
@@ -51,8 +51,8 @@ def test_external_claim_and_regulation_mapping():
     registry = {"S2":sources()[1]}
     comparison = dict(source="S2",requirement="GRI-02",page=1,quote="本期納入母公司。",reason="尚需核對財報邊界。")
     reply = dict(type="永續報告書",checks=[],comparisons=[comparison])
-    data = assessment(reply,["本期納入母公司。"],registry)
+    data = verify_assessment(reply,["本期納入母公司。"],registry)
     assert data["comparisons"][0][1]["section"] == "2-2"
     assert "對照納入名單及財報範圍差異" in markdown(data)
     comparison["requirement"] = "TW-02"
-    assert assessment(reply,[""],registry)["comparisons"][0][1] is None
+    assert verify_assessment(reply,[""],registry)["comparisons"][0][1] is None

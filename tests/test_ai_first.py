@@ -38,7 +38,8 @@ def test_located_chart_support_is_provisional_only():
     data,output = report([primary,"合併範圍圖：母公司與子公司"],support=[support])
     assert data["earned"] == 10 and data["sufficient_weight"] == 0
     assert "部分相符" in output and "未獨立核實" in output
-    assert not report([primary,"圖表"],support=[dict(support,page=99)])[0]["covered"]
+    invalid,_ = report([primary,"圖表"],support=[dict(support,page=99)])
+    assert invalid["covered"] == 10 and invalid["findings"]["D1"]["warning"]
     assert not report([primary,"圖表"],support=[support],status="證據不足")[0]["covered"]
 
 
@@ -58,5 +59,35 @@ def test_local_findings_preserve_unrelated_ai_summary():
     intro = "本報告書資訊揭露期間為2025年度（1月1日至12月31日），範疇涵蓋母公司。"
     data,output = report([intro,"2025年度稅後虧損新臺幣3億元。"])
     assert "董事會每季檢視營運風險" in data["summary"]
-    assert "稅後虧損" in data["summary"] and "請財務" in output
+    assert "稅後虧損" in "\n".join(data["verification"]) and "請財務" in output
     assert data["earned"] == 10
+
+
+def test_original_grades_survive_strict_review_and_unavailable_verifier(monkeypatch, caplog):
+    from sustainability import pdf_wrapper as pipeline
+
+    rows = [dict(id=code,criterion=name,status="充分",reason="模型說明："+name,
+                 review="",basis="報告列有當年紀錄。",page=1,quote="每季召開會議。")
+            for code,name in CRITERIA.items()]
+    risk = "重大風險｜第 2 頁揭露裁罰，須追蹤改善。"
+    rows[7].update(review=risk,advice="法遵部應於月底前逐案比對裁處書與結案日。")
+    reply = dict(type="永續報告書",summary="當年裁罰需追蹤。",checks=rows)
+    pages = ["每季召開會議。","裁罰公告"]
+    data = {}
+    output = render(reply,pages,{},dashboard=data,require_ids=True)
+    assert data["covered"] == data["earned"] == 100
+    assert data["sufficient_weight"] < data["covered"]
+    assert all(item["status"]=="充分" and item["warning"] for item in data["findings"].values())
+    assert all(row["reason"] in output for row in rows)
+    assert risk in output and rows[7]["advice"] in output
+    assert "每季召開會議" not in output.split("## 本機嚴格核對")[0]
+    assert output == markdown(data)
+
+    def unavailable(*args,**kwargs):
+        raise RuntimeError("private-payload")
+    monkeypatch.setattr(pipeline,"verify_assessment",unavailable)
+    fallback = {}
+    text = render(reply,pages,{},dashboard=fallback,require_ids=True)
+    assert fallback["score"] == data["score"] and fallback["sufficient_weight"] is None
+    assert "本機核對未完成" in text and risk in text and "private-payload" not in text+caplog.text
+    assert text == markdown(fallback)

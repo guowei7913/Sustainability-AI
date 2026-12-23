@@ -6,7 +6,7 @@ import pytest
 from sustainability.pdf_checks import CRITERIA, normalize
 from sustainability.pdf_metrics import reconcile_amounts
 from sustainability.pdf_tables import ReportPages, table_findings
-from sustainability.pdf_wrapper import assessment, markdown
+from sustainability.pdf_wrapper import verify_assessment, markdown
 
 
 INTRO = ("報告期間與範疇\n本報告書資訊揭露期間為2025年度（1月1日至12月31日），"
@@ -18,7 +18,7 @@ def evaluate(code, quote, pages, summary="", **fields):
                basis="核對原頁及附表的揭露要素",consistency="與相同期間數據勾稽",
                reason="附表有具體項目、數值與適用範圍",review="第2頁未發現排除實體未揭露之情形。")
     row.update(fields)
-    return assessment(dict(type="永續報告書",checks=[row],summary=summary),[INTRO,*pages],{},require_ids=True)
+    return verify_assessment(dict(type="永續報告書",checks=[row],summary=summary),[INTRO,*pages],{},require_ids=True)
 
 
 def test_recovered_boundary_drives_final_score():
@@ -148,7 +148,7 @@ def emissions_case(other):
     wrong = "母公司18,253.1898公噸，子公司578,527.4177公噸。"
     row = dict(id="E1",criterion=CRITERIA["E1"],status="充分",page=2,quote=quote,
                reason=wrong+"揭露範疇一與範疇二。",basis="已比對排放明細",review="第2頁已列單位",consistency="兩表完全一致")
-    return assessment(dict(type="永續報告書",summary="2025年度永續報告書。"+wrong+"減量24.49%，達成50%目標。",
+    return verify_assessment(dict(type="永續報告書",summary="2025年度永續報告書。"+wrong+"減量24.49%，達成50%目標。",
                            checks=[row]),pages,{},require_ids=True)
 
 

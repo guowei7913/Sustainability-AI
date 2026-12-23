@@ -85,12 +85,12 @@ def test_pdf_upload_to_download(monkeypatch):
         data = app.session_state["dashboard"]
         report = download.call_args.args[1]
         assert report == pipeline.markdown(data) == app.session_state["report"]
-        assert data["findings"]["T2"]["points"] is None
+        assert data["findings"]["T2"]["points"] == 5 and data["findings"]["T2"]["warning"]
         assert data["findings"]["D1"]["points"] == 10
         assert data["quotation_weight"] == 15 and data["sufficient_weight"] == 10
         visible = "\n".join(x.value for x in [*app.text,*app.caption,*app.subheader])
         for item in (pipeline.VERSION,company,"2025",scope,data["coverage"],"補充佐證（報導者）",
-                     "補充佐證（納入實體）","GRI-02","差額","證據不足（模型原判：充分）",*data["screening"]):
+                     "補充佐證（納入實體）","GRI-02","差額","AI 判讀：充分",*data["screening"]):
             assert item in report and item in visible, item
         assert data["priorities"]
         assert all(line in report and line in visible for line in data["priorities"])

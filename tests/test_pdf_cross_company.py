@@ -3,7 +3,7 @@ import pytest
 
 from sustainability.pdf_checks import CRITERIA, CONFLICT_STATES
 from sustainability.pdf_evidence import response_schema
-from sustainability.pdf_wrapper import assessment, markdown
+from sustainability.pdf_wrapper import verify_assessment, markdown
 
 PERIOD = "2025年報導範圍包含國內營運據點與海外子公司。"
 
@@ -13,7 +13,7 @@ def assess(pages=None, **changes):
                reason="明列年度及納入實體",basis="範圍與期間明列於第1頁",
                review="第1頁完整標示年度與範圍",consistency="與附表同一期間")
     row.update(changes)
-    return assessment(dict(type="永續報告書",checks=[row]),pages or [PERIOD],{},require_ids=True)
+    return verify_assessment(dict(type="永續報告書",checks=[row]),pages or [PERIOD],{},require_ids=True)
 
 
 @pytest.mark.parametrize("detail",[

@@ -6,7 +6,7 @@ from sustainability.pdf_checks import normalize
 from sustainability.pdf_evidence import resolve
 from sustainability.pdf_metrics import inconsistencies, performance, quantity, verify_totals
 from sustainability.pdf_quality import missing_facets
-from sustainability.pdf_wrapper import assessment, markdown
+from sustainability.pdf_wrapper import verify_assessment, markdown
 
 
 INTRO = """關於報告書
@@ -22,7 +22,7 @@ COMPANY = "產業別：電信服務業\n總部位置：臺北\n成立日期：19
 
 
 def assess(pages, checks=(), summary=""):
-    return assessment(dict(type="永續報告書",checks=list(checks),summary=summary),pages,{},require_ids=True)
+    return verify_assessment(dict(type="永續報告書",checks=list(checks),summary=summary),pages,{},require_ids=True)
 
 
 def test_disclosure_facts_and_rule_dates():
