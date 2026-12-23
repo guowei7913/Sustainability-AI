@@ -19,13 +19,13 @@ from pydantic import ValidationError
 
 from .catalog import sources
 from .pdf_rules import report_facts, screening
-from .pdf_metrics import inconsistencies, performance, verify_totals, reconcile_amounts
+from .pdf_metrics import inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
 from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
 from .pdf_evidence import log_counts, resolve, response_schema, short_support
 from .pdf_quality import FACETS, missing_facets, qualify, recommendation
 from .compliance import rules, applicability as rule_applicability
 from .pdf_checks import (CRITERIA, FUTURE, applicability, check_claim, normalize,
-                         document_warnings, field, full_support, metadata)
+                         conflict_state, document_warnings, field, full_support, metadata)
 
 MODEL = "gemini-3.5-flash-lite"
 INLINE_LIMIT = 24 * 1024**2
@@ -132,6 +132,7 @@ def assessment(reply, original, registry, *, require_ids=False):
     discrepancies = inconsistencies(summary, checks, index, facts.get("報告年度"))
     for code,note in table_conflicts.items():
         discrepancies[code] = "\n".join(filter(None,[discrepancies.get(code),note]))
+    alerts = performance_alerts(original, facts.get("報告年度"))
     progress = performance(original, facts.get("報告年度"))
     totals = verify_totals(summary,index,facts.get("報告年度"))
     for note in totals:
@@ -145,7 +146,7 @@ def assessment(reply, original, registry, *, require_ids=False):
     # 保留原敘述供矛盾檢查，摘要中的排放與目標只採已定位的表格。
     parent = parent_emissions(original, facts.get("報告年度"))
     warnings = document_warnings(original, summary)
-    if parent or progress:
+    if parent or progress or alerts:
         summary = ""
     if corrections:
         summary = "\n".join(corrections+[summary])
@@ -213,9 +214,15 @@ def assessment(reply, original, registry, *, require_ids=False):
             model_status = status = field(row,"status")
             reason, advice = field(row,"reason"), field(row,"advice")
             row, (citation, located, matched) = resolve(row, original, diagnostics, index)
-            conflict = discrepancies.get(code) or check_claim(row, criterion, warnings)
+            state, reported = conflict_state(row)
+            local = discrepancies.get(code) or check_claim(row, criterion, warnings)
+            conflict = local or reported
+            if local and state != "已確認矛盾":
+                state = "差異待核"
             revised = any(code in fix["sections"] for fix in corrected.values())
-            if revised and not field(row,"review") and not conflict:
+            revised_without_review = revised and not field(row,"review")
+            if revised_without_review and not conflict:
+                state = "差異待核"
                 conflict = "缺少更正後的評估複核紀錄。"
                 conflicts.extend(note for fix,note in zip(corrected.values(),corrections)
                                  if code in fix["sections"] and note not in conflicts)
@@ -244,9 +251,11 @@ def assessment(reply, original, registry, *, require_ids=False):
             if verified_quotes and status != "不適用":
                 quotation_weight += part
             missing = missing_facets(code,provided,reason) if with_ids else []
-            sufficient = bool(verified_quotes and with_ids and not conflict and not missing_facets(code,verified_quotes,reason))
+            # 引文支持程度與模型矛盾判斷分離；本機查出證據失配仍不得採信。
+            sufficient = bool(verified_quotes and with_ids and not local and not revised_without_review
+                              and not missing_facets(code,verified_quotes,reason))
             # 只重新判定原先明示「唯一障礙是定位」的案件，不以命中引文推翻實質缺口。
-            if (sufficient and status=="證據不足" and field(row,"review") and
+            if (sufficient and not conflict and status=="證據不足" and field(row,"review") and
                     re.search(r"僅(?:因|剩)(?:原)?(?:頁碼|引文|佐證)(?:無法定位|待定位|未匹配|未定位)",reason)
                     and not re.search(r"仍缺|未揭露|未說明|缺漏|未確認|另有|不完整",reason+field(row,"basis"))
                     and full_support(dict(row,quote="；".join(verified_quotes)),code,True)):
@@ -259,7 +268,7 @@ def assessment(reply, original, registry, *, require_ids=False):
             if conflict:
                 if code not in discrepancies and (not revised or field(row,"review")):
                     conflicts.append(f"{criterion}｜佐證待查：{conflict}（{citation}）")
-                row["consistency"] = "存在未解決的差異，暫不採信一致性結論。"
+                row["consistency"] = "原判待核：" + field(row,"consistency")
             elif revised:
                 row["consistency"] = "金額已依原始 PDF 更正，詳見執行摘要。"
             # 表格覆核僅用於呈現，不以計算結果冒充原文或補足模型評分條件。
@@ -281,6 +290,7 @@ def assessment(reply, original, registry, *, require_ids=False):
             result = "保留分數"
             points = None
             unsupported = status == "充分" and (
+                (state == "資訊不足" and (field(row,"conflict_status") or field(row,"conflict"))) or
                 (not sufficient and norm(quote) in (norm(criterion),norm(category))) or
                 re.fullmatch(r"(?:有|已)?(?:提及|提到|揭露|列出|說明)(?:此|該)?(?:項目|主題|議題)?[。.]?",reason) or
                 missing or (with_ids and not full_support(dict(row,quote="；".join(filter(None,verified_quotes if sufficient else provided))), code, matched or sufficient)))
@@ -317,7 +327,7 @@ def assessment(reply, original, registry, *, require_ids=False):
                     result = f"AI 暫評 {points:g}／{part:g}"
             final_status = "證據不足" if points is None and status in rates else status
             findings[code] = dict(criterion=criterion, points=points, status=final_status, model_status=model_status, matched=matched,
-                                  sufficient=sufficient, missing=missing, references=references,
+                                  sufficient=sufficient, conflict_status=state, missing=missing, references=references,
                                   citation=citation, reason=display_reason, advice=advice, conflict=conflict, result=result)
             judgement = status or "待確認"
             if with_ids and status in ("充分","明示缺失","部分") and points is None:
@@ -328,6 +338,7 @@ def assessment(reply, original, registry, *, require_ids=False):
             for key, label in (("basis","評估依據"),("consistency","一致性"),("review","缺口檢視")):
                 if field(row,key):
                     lines.append(f"  - {label}：{field(row,key)}")
+            lines.append(f"  - 矛盾檢查：{state}")
             lines.append(f"  - 佐證：{citation}")
             for purpose, note, _, _ in references:
                 lines.append(f"  - 補充佐證（{purpose or '其他'}）：{note}")
@@ -393,11 +404,12 @@ def assessment(reply, original, registry, *, require_ids=False):
                 reason = "查核項目與來源無法對應，適用性待確認。"
         explanation = f"{applicability(src,year)} {reason}（{evidence(row)[0]}）"
         comparison_details.append((explanation, src))
-    if parent or progress:
+    if parent or progress or alerts:
         targets = [note.split("。請")[0] for note in progress
                    if note.startswith("當年未達標") or "排放" in note] or [p.split("。請")[0] for p in progress[:2]]
         overview = f"{profile.get('公司') or '公司待確認'}｜{facts.get('報告年度')} 年｜AI 暫評權重 {covered:g}／{applicable:g}，必要引文涵蓋權重 {sufficient_weight:g}。"
-        summary = "\n".join(filter(None, [overview, parent, *targets,
+        summary = "\n".join(filter(None, [overview, parent, *[fact for fact,_ in alerts], *targets,
+            "以上績效、經營風險及更正依報告列示，不據此認定揭露缺失或違法。" if alerts else "",
             "未到期目標僅呈現進度，不能據此認定已達標。" if any("未到期" in t for t in targets) else "",
             *[n for n in table_notes if n.startswith("微小數差")], summary.strip()]))
     elif not summary or summary in ("未提供摘要。","未提供摘要","無"):
@@ -423,6 +435,7 @@ def assessment(reply, original, registry, *, require_ids=False):
     coverage = (f"適用權重 {applicable:g}｜至少一筆引文相符 {quotation_weight:g}｜"
                 f"相符引文涵蓋必要證據 {sufficient_weight:g}｜AI 已評 {covered:g}｜待評 {applicable-covered:g}") if with_ids else ""
     priorities = [g for g in gaps if "｜明示缺失" in g] + [c for c in conflicts if c not in corrections] + table_notes
+    priorities.extend(fact+action for fact,action in alerts)
     priorities.extend(sorted(progress,key=lambda x: not x.startswith("當年未達標")))
     if progress:
         priorities.append("年度目標落差不等同違法；未到期目標僅呈現進度。")

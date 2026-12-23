@@ -137,8 +137,14 @@ def metadata(info, summary, pages, checks=()):
             boundary = next(iter(candidates.values()))
     # 僅從報告說明頁擷取報導者與期間，避免誤用發行年或比較年度。
     direct = {}
-    for number, page in enumerate(pages[:12],1):
+    for number, page in enumerate(pages,1):
         text = normalize(page)
+        if "關於本報告書" in text:
+            for m in re.finditer(r"關於本報告書「([\u3400-\u9fff]{2,35}股份有限公司)(20\d\d)年永續報告書」",text):
+                for key,value in (("公司",m[1]),("年度",m[2])):
+                    direct.setdefault(key,{})[value] = dict(value=value,page=number,quote=m[0])
+        if number > 12:
+            continue
         if not re.search(r"關於本?報告|報告期間|本報告書|公司全名:",text):
             continue
         for label, pattern in (
@@ -235,6 +241,42 @@ def document_warnings(pages, summary):
     return list(dict.fromkeys(warnings))
 
 
+CONFLICT_STATES = ("已確認矛盾", "差異待核", "未發現矛盾", "資訊不足")
+
+
+def conflict_state(row):
+    """以結構狀態為主。舊回覆逐子句辨識極性，保留未能排除的差異。"""
+    state = field(row, "conflict_status")
+    detail = field(row, "conflict")
+    if state in CONFLICT_STATES[:2]:
+        return state, detail or state
+    if state and state not in CONFLICT_STATES:
+        return "差異待核", "矛盾狀態無法辨識，請核對原文"
+    if not detail:
+        return state or "資訊不足", ""
+    clear = False
+    # 只接受否定詞管轄完整的單一判斷；雙重否定、混合敘述及未知格式保守待核。
+    for clause in re.split(r"[。；，;,\n]|但是?|然而|惟|卻|仍|另有|不過|且|並有", detail):
+        part = clause.strip()
+        if not part or re.fullmatch(r"(?:第[\d、至 ]+頁|經(?:核對|比對|查核))",part):
+            continue
+        if re.fullmatch(r"(?:資料|資訊|證據)不足|無法(?:確認|判斷|比對)|未能確認", part):
+            state = "資訊不足"
+            continue
+        if re.fullmatch(r"無|沒有|未發現|無異常|一致|無重大異常|none|no conflicts?",part,re.I):
+            clear = True
+            continue
+        negative = re.search(r"並無|未見|未發現|未查出|沒有|不存在|無(?!法|從|論|關)",part)
+        if not negative or re.search(r"不|非|未|難|疑|可能|矛盾|差異|衝突",part[:negative.start()]):
+            return "差異待核", detail
+        tail = part[negative.end():]
+        if (re.search(r"不無|無|非|未|存在|有|出現|另|[0-9]|可能|待核|疑似",tail) or
+                not re.fullmatch(r"[^。；]{0,35}?(?:衝突|矛盾|差異|不一致|出入|落差)(?:之處|處|情形|問題|情況)?",tail)):
+            return "差異待核",detail
+        clear = True
+    return ("資訊不足" if state=="資訊不足" or not clear else "未發現矛盾"), ""
+
+
 def check_claim(row, criterion, warnings):
     reason, quote = field(row,"reason"), field(row,"quote")
     if criterion == "進度與差距處理" and re.search(r"碳費情境|風險情境|情境下|財務影響|scenario|projected financial",quote,re.I):
@@ -259,14 +301,14 @@ def check_claim(row, criterion, warnings):
         for pattern in (r"20\d{2}年度?",r"母公司|子公司|合併|集團",r"範疇[一二三123]|Scope\s*[123]",r"基準年|基期|預估|估算|目標"):
             left, right = re.findall(pattern,quote), re.findall(pattern,reason)
             if left != right and (left and right or "基期" in pattern):
-                return field(row,"conflict")
+                return ""
         if actual[0][1] in UNITS and stated[0][1] in UNITS:
             a,b = [quantity(str(value),unit) for value,unit in (actual[0],stated[0])]
             if a[0] == b[0] and a[1] == b[1]:
-                return field(row,"conflict")
+                return ""
         if actual[0][0] == stated[0][0] or actual[0][1] == stated[0][1]:
             return "判讀與引文的數值或單位不一致，請核對年度、範圍與換算依據"
-    return field(row,"conflict")
+    return ""
 
 
 def unresolved_gap(review):

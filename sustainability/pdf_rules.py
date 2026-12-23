@@ -15,24 +15,47 @@ def report_facts(pages, year, profile):
         if len(hits) == 1:
             facts[key], locations[key] = next(iter(hits.items()))
 
+    if profile.get("公司") and profile["公司"] != "待確認" and "未獨立核實" not in profile["公司"]:
+        facts["公司"] = profile["公司"]
     if year and "未獨立核實" not in profile["年度"]:
         facts["報告年度"] = year
     if profile["邊界"] != "待確認" and "未獨立核實" not in profile["邊界"]:
         facts["組織邊界"] = profile["邊界"]
-    find("股票代碼",r"(?:股票代碼|股票代號|證券代號)[:為]?(\d{4,6})(?!\d)")
-    find("總部",r"(?:公司總部|總部位置|總部地址)[:為]([^,。; ]{2,16}?)(?=成立日期|[,。; ]|$)")
-    find("所在地",r"(?:公司所在地|登記地|總部位置|總部地址|企業總部)[:為](?:台灣|臺灣|臺北|台北|新北|臺中|台中|高雄|桃園|臺南|台南)", "台灣")
-    find("產業",r"(?:產業別|所屬產業)[:為]([\u3400-\u9fff]{1,15}?業)")
+    # 複合表頭的第一個數字可能是掛牌日期，須對齊第二欄。
+    listing = r"(上市|上櫃)(?:時間|日期)/(?:股票代碼|股票代號|證券代號)[:為]?\d{3,4}年\d{1,2}月\d{1,2}日/\s*(\d{4,6})(?!\d)"
+    find("股票代碼",r"(?:股票代碼|股票代號|證券代號)[:為]?\s*(\d{4,6})(?!\d|年|[./-]\d)")
+    pairs = {(m[1],m[2],n) for n,t in enumerate(intro,1) for m in re.finditer(listing,t)}
+    if pairs:
+        codes = {code for _,code,_ in pairs}
+        if len(codes)==1 and facts.get("股票代碼",next(iter(codes))) in codes:
+            facts["股票代碼"] = next(iter(codes))
+            locations["股票代碼"] = min(n for _,_,n in pairs)
+        else:
+            facts.pop("股票代碼",None)
+            locations.pop("股票代碼",None)
+    find("總部",r"(?<!子)(?<!關係)(?:公司總部地址[:為]?|(?:公司總部|(?<!公司)總部位置|(?<!公司)總部地址)[:為])([^,。; ]{2,42}?)(?=成立日期|上市時間|上櫃時間|公司網址|[,。; ]|$)")
+    find("所在地",r"(?<!子)(?<!子公司)(?:公司所在地|登記地|總部位置|總部地址|企業總部)[:為](?:台灣|臺灣|臺北|台北|新北|臺中|台中|高雄|桃園|臺南|台南)", "台灣")
+    tw_city = (r"(?:[臺台]灣)?(?:[\u3400-\u9fff]{2,8}園區)?"
+               r"(?:新竹|苗栗|彰化|南投|雲林|嘉義|基隆|宜蘭|花蓮|屏東|澎湖|金門|連江|[臺台][東北中南]|桃園|新北|高雄)[市縣]")
+    if "總部" in facts and re.match(tw_city,facts["總部"]):
+        facts["所在地"],locations["所在地"] = "台灣",locations["總部"]
+    find("產業",r"(?:產業別|所屬產業)[:為]?([\u3400-\u9fff]{1,15}?業)")
     find("規模",r"實收資本額[:為]?((?:新[臺台]幣)?[\d,.]+\s*(?:佰萬|百萬|億|萬|千|仟)?元)")
     find("上市櫃",r"(?:本公司(?:目前)?(?:為|係)|股票代碼:[臺台]灣證交所)(上市|上櫃)(?:公司|股票代號)")
     find("編製依據",r"本報告書?[^。]{0,50}依(?:照|據|循)[臺台]灣證券交易所《上市公司編製與申報永續報告書作業辦法》辦理","上市公司規章")
+    if pairs and "股票代碼" in facts and "上市櫃" not in facts and len({market for market,_,_ in pairs})==1:
+        facts["上市櫃"], locations["上市櫃"] = min((m,n) for m,_,n in pairs)
+        facts["推定掛牌"] = True
     if "股票代碼" in facts and "編製依據" in facts and "上市櫃" not in facts:
         facts["上市櫃"] = "上市"
         locations["上市櫃"] = locations["編製依據"]
         facts["推定掛牌"] = True
     identities = re.findall(r"本公司(?:目前)?(?:為|係)(上市|上櫃)公司"," ".join(intro))
-    if len(set(identities))>1 or any(re.search(r"終止上市|下市|並非上市|並非上櫃|更正為|終止上櫃|本公司.{0,8}不(?:是|屬)",t) for t in intro) or (
+    if "上市櫃" in facts:
+        identities.append(facts["上市櫃"])
+    if len(set(identities) | {m for m,_,_ in pairs})>1 or any(re.search(r"終止上市|下市|並非上市|並非上櫃|更正為|終止上櫃|本公司.{0,8}不(?:是|屬)",t) for t in intro) or (
             "編製依據" in facts and facts.get("上市櫃") == "上櫃"):
+        facts.pop("推定掛牌",None)
         facts.pop("上市櫃",None)
         locations.pop("上市櫃",None)
     find("納管",r"本公司(?:屬於|為)公告納管事業","是")
@@ -40,9 +63,12 @@ def report_facts(pages, year, profile):
     for key, name in (("GRI","GRI"),("SASB","SASB"),("TCFD","TCFD"),("TNFD","TNFD"),
                       ("ISSB",r"IFRS\s*S1(?:及|與|、)S2")):
         find(key,rf"(?:本(?:公司|報告書?)(?:係|為|內容|撰寫)?(?:依循|依照|採用|遵循|依據|參照)[^。]{{0,90}}|(?:撰寫|編製)依據[^。]{{0,600}}?){name}(?![A-Za-z])","報告編製依據")
+    if facts.get("公司") and facts.get("報告年度"):
+        company = re.escape(facts["公司"])
+        find("GRI",rf"使用聲明{company}已?依循GRI(?:準則|標準)報導{year}年","報告編製依據",pages)
     find("TWSAE 3000",r"TWSAE\s*3000[^。]{0,80}執行有限確信","有限確信",intro)
     find("GHG Protocol",r"(?:(?:採用|依循|依據)GHG\s*Protocol|GHG\s*Protocol\)?為盤查標準)","盤查依據",pages)
-    find("ISO 14064-1",r"(?:執行|導入|採用)ISO\s*14064-1","盤查依據",pages)
+    find("ISO 14064-1",r"(?:執行|導入|採用|依循(?=ISO\s*14064-1[^。]{0,26}盤查))ISO\s*14064-1","盤查依據",pages)
     for key in ("GRI","SASB","TCFD","TNFD","ISSB","GHG Protocol","ISO 14064-1"):
         if key in facts and any(re.search(r"(?:未|不|停止)(?:採用|依循|導入|使用|遵循)\s*"+re.escape(key),t,re.I) for t in pages):
             facts.pop(key)
@@ -60,7 +86,7 @@ def report_facts(pages, year, profile):
             except ValueError:
                 pass
     notes = [f"- {key}：{facts[key]}（PDF 第 {n} 頁" +
-             ("，依編製依據初推，掛牌身分待外部查證" if key=="上市櫃" and facts.get("推定掛牌") else "")+"）"
+             ("，依報告資料初推，掛牌身分待外部查證" if key=="上市櫃" and facts.get("推定掛牌") else "")+"）"
              for key,n in locations.items()]
     return facts, notes
 

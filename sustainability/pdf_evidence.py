@@ -3,7 +3,7 @@ import logging
 import re
 import unicodedata
 
-from .pdf_checks import citation, field, normalize
+from .pdf_checks import citation, field, normalize, CONFLICT_STATES
 
 
 PAGE_KEYS = ("page", "pdf_page", "pdfPage", "page_number", "pageNumber",
@@ -22,6 +22,8 @@ def response_schema():
 
     profile = {key:record("value") for key in ("公司","年度","邊界")}
     checks = record("id criterion status reason basis consistency review conflict advice")
+    checks["properties"]["conflict_status"] = {"type":"string","enum":list(CONFLICT_STATES)}
+    checks["required"].append("conflict_status")
     checks["properties"]["support"] = {"type":"array","items":record("purpose"),"maxItems":4}
     checks["required"].append("support")
     checks["properties"]["status"] = {"type":"string","enum":["充分","部分","明示缺失","不適用","證據不足"]}

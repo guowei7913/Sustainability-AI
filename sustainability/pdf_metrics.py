@@ -155,6 +155,59 @@ def inconsistencies(summary, checks, pages, year):
     return {k:"\n".join(v.values()) for k,v in conflicts.items()}
 
 
+def performance_alerts(original, year):
+    """只接受同一原頁上具有明確期間、指標、欄序與方向的觀察，不參與揭露評分。"""
+    if not year:
+        return []
+    alerts = {}
+
+    def add(rank, label, fact, action):
+        alerts.setdefault((rank,label),set()).add((fact,n,action))
+
+    for n, raw in enumerate(original,1):
+        text = unicodedata.normalize("NFKC",raw)
+        compact = re.sub(r"\s+","",text)
+        if str(year) not in compact:
+            continue
+        header = re.search(rf"{year}年目標{year}年執行成果",compact)
+        if header:
+            row = re.search(r"員工敬業度(?:調查)?\(分\)\s*(?:≧|≥|>=)\s*(\d+(?:\.\d+)?) +(\d+(?:\.\d+)?)(?=\s|$)",text)
+            if row and len(re.sub(r"\s+","",text[:row.start()])) >= header.end() and number(row[2]) < number(row[1]):
+                add(0,"員工敬業度",f"{year} 年 {row[2]} 分，目標至少 {row[1]} 分，差 {number(row[1])-number(row[2])} 分",
+                    "請人資按部門拆解低分題項，訂定改善負責人與期限，下次以同量表複測。")
+        m = re.search(rf"女性(?:主管|管理階層)[^。]{{0,38}}?比例於{year}年達({NUMBER})%之目標[^。]{{0,75}}?{year}年[^。]{{0,60}}?女性管理階層比例為({NUMBER})%",compact)
+        if m and number(m[2]) < number(m[1]):
+            add(0,"女性主管占比",f"{year} 年 {m[2]}%，目標 {m[1]}%，差 {number(m[1])-number(m[2])} 個百分點",
+                "請人資依各管理層級核對在職與晉升名冊，按季追蹤相同分母的占比與差距。")
+        m = re.search(rf"{year}年(?:溫室氣體)?範疇三之總排放量為({NUMBER})tCO2e,相較前一年度有所增加,未達成每年減少({NUMBER})%之目標",compact)
+        if m:
+            scope = "（僅母公司）" if "統計範疇僅涵蓋合併財務報表母公司" in compact else ""
+            cause = "，報告歸因於係數更新" if compact[m.end():].startswith(",主要原因為碳排放係數更新") else ""
+            add(0,"範疇三排放"+scope,f"{year} 年 {m[1]} tCO2e，較前一年增加，未達年減 {m[2]}%{cause}",
+                "請碳管理單位按類別列示兩年活動量及係數版本，以同一組係數重算並拆解變動原因。")
+        turnover = re.search(rf"(?m)^(?:類別|年度|項目)? *(20\d\d(?: +20\d\d){{1,8}}) *\r?\n(?:離職員工數[^\n]*\n)?離職率\(%\) +([\d.]+(?: +[\d.]+){{1,8}}) *\r?$",text)
+        if turnover:
+            years, values = turnover[1].split(), turnover[2].split()
+            if (len(years)==len(values) and years[-2:]==[str(year-1),str(year)]
+                    and all(re.fullmatch(r"\d+(?:\.\d+)?",v) for v in values)):
+                before, now = map(number,values[-2:])
+                if now > before:
+                    add(1,"離職率",f"{year-1} 年 {before}% → {year} 年 {now}%，增加 {now-before} 個百分點",
+                        "請人資區分自願與非自願離職，核對年度平均人數及離職清冊，逐季追蹤高流失單位。")
+        loss = re.search(rf"{year}年度?稅後虧損(?:新臺幣|新台幣)({NUMBER})(億元|百萬元|仟元|萬元)",compact)
+        if loss:
+            add(2,"稅後虧損",f"{year} 年新臺幣 {loss[1]} {loss[2]}",
+                "請財務核對合併損益表與營運成本變動，量化主要損益因素。")
+        correction = re.search(rf"{year}年度[^。]{{0,45}}?發現(20\d\d)年度已分配之經濟價值合計數據存在計算錯誤,已於本年度完成更正",compact)
+        if correction and int(correction[1])<year:
+            add(3,"分配經濟價值",f"{correction[1]} 年合計計算錯誤已於 {year} 年更正",
+                "請財務保留更正前後明細與公式，重算歷年合計及差額供追溯。")
+    labels = ("當年未達標","績效惡化","經營風險","歷史更正")
+    return [(f"{labels[rank]}｜{label}：{fact}（PDF 第 {page} 頁）。",action)
+            for (rank,label),items in sorted(alerts.items()) if len(items)==1
+            for fact,page,action in items]
+
+
 def performance(original,year):
     """只取具名、明示成果與期限的配對，不把不同年度或累計數互相比較。"""
     results = []
