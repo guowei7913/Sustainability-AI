@@ -96,11 +96,33 @@ def summary_fields(summary):
     return result
 
 
-def metadata(info, summary, pages):
+def boundary_statement(pages):
+    """只採同一節內的明示範圍，保留排除與章節例外。"""
+    candidates = {}
+    for number, page in enumerate(pages, 1):
+        if not re.search(r"報[告導]範[疇圍]|報[告導]邊界",page):
+            continue
+        for match in re.finditer(r"本報告書?(?:主要)?(?:涵蓋|範圍包括|範疇包括)[^。]{5,350}。",page):
+            statement = match[0]
+            if re.search(r"據點|子公司|廠區|營運實體",statement):
+                candidates.setdefault(normalize(statement), (number,statement))
+    if len(candidates) == 1:
+        page, statement = next(iter(candidates.values()))
+        return dict(value=normalize(statement),page=page,quote=statement)
+
+
+def metadata(info, summary, pages, checks=()):
     aliases = {"公司": ("公司","公司名稱","company","company_name","organization","reporting_entity"),
                "年度": ("年度","報導年度","報告年度","year","reporting_year","report_year"),
                "邊界": ("邊界","報導邊界","組織邊界","報導範圍","報告邊界","boundary","reporting_boundary","scope","reporting_scope")}
     fallback = summary_fields(summary)
+    # 同一範圍的簡稱與完整名單不宜用字串全等判定矛盾。
+    boundary = boundary_statement(pages)
+    if not fallback["邊界"]:
+        for check in checks:
+            if field(check,"id") == "D1":
+                for key in ("basis","reason"):
+                    fallback["邊界"].extend(summary_fields(field(check,key))["邊界"])
     profile, basic = {}, []
     for label, keys in aliases.items():
         options = {}
@@ -111,8 +133,14 @@ def metadata(info, summary, pages):
                 value = str(value)
             if isinstance(value, str) and value.strip().lower() not in ("","待確認","未知","未提供","證據不足","不詳","n/a","unknown"):
                 options[value.strip()] = row
-        for value in fallback[label]:
-            options.setdefault(value.strip(), None)
+        verified_boundary = label == "邊界" and any(
+            isinstance(row,dict) and citation(row,pages)[2] and normalize(value) in normalize(field(row,"quote"))
+            for value,row in options.items())
+        if label == "邊界" and boundary:
+            options = {boundary["value"]:boundary}
+        elif not verified_boundary:
+            for value in fallback[label]:
+                options.setdefault(value.strip(), None)
         choices = {}
         for value, row in options.items():
             key = normalize(value).casefold()
@@ -142,7 +170,7 @@ def metadata(info, summary, pages):
                 value += "（AI 辨識，未獨立核實）"
         profile[label] = value
         basic.append(f"- {label}：{value}{hint}")
-    return profile, basic
+    return profile, basic, boundary
 
 
 def document_warnings(pages, summary):

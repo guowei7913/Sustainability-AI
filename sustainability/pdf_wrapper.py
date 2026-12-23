@@ -12,6 +12,8 @@ from google.genai import types
 
 from .catalog import sources
 from .pdf_evidence import log_counts, resolve, response_schema
+from .pdf_quality import missing_facets, qualify, recommendation
+from .compliance import rules
 from .pdf_checks import (CRITERIA, FUTURE, applicability, check_claim, citation as check_citation,
                          document_warnings, field, full_support, metadata)
 
@@ -75,7 +77,10 @@ def assessment(reply, original, registry, *, require_ids=False):
         raise ValueError("分類或評分回覆無效。")
     rubric=RUBRICS[kind]
     summary = field(reply, "summary")
-    profile, basic = metadata(reply.get("profile"), summary, original)
+    rows = reply.get("checks")
+    checks = [r for r in rows if isinstance(r, dict)] if isinstance(rows,list) else []
+    profile, basic, boundary = metadata(reply.get("profile"), summary, original, checks)
+    summary = qualify(summary)
     year_match = re.match(r"^(\d{4})", profile["年度"])
     year = int(year_match[1]) if year_match else None
     def evidence(row):
@@ -91,8 +96,7 @@ def assessment(reply, original, registry, *, require_ids=False):
     earned = covered = matched_weight = Decimal(0)
     applicable = Decimal(100)
     rates = {"充分": Decimal(1), "部分": Decimal("0.5"), "明示缺失": Decimal(0)}
-    rows = reply.get("checks")
-    checks = [r for r in rows if isinstance(r, dict)] if isinstance(rows,list) else []
+    quotation_weight = sufficient_weight = Decimal(0)
     ids = {name: code for code,name in CRITERIA.items()} if kind == "永續報告書" else {}
     with_ids = bool(ids) and (require_ids or any("id" in row for row in checks))
     grouped = {}
@@ -133,30 +137,58 @@ def assessment(reply, original, registry, *, require_ids=False):
                 unused.extend((r,issue) for r in matches if r is not None)
                 continue
             row = matches[0]
+            row = {**row, **{key:qualify(field(row,key)) for key in
+                             ("basis","reason","consistency","review","advice") if key in row}}
             status = field(row,"status")
             reason, advice = field(row,"reason"), field(row,"advice")
             row, (citation, located, matched) = resolve(row, original, diagnostics)
             conflict = check_claim(row, criterion, warnings)
+            references = []
+            quote = field(row,"quote")
+            support = row.get("support")
+            support = support[:4] if isinstance(support,list) else []
+            if code == "D1" and boundary and boundary["quote"] != quote:
+                support.append(dict(boundary,purpose="原始 PDF 的報告範圍與例外"))
+            for item in support:
+                if not isinstance(item,dict):
+                    continue
+                note, valid, verified = evidence(item)
+                references.append((field(item,"purpose"),note,field(item,"quote") if valid else "",verified))
+            provided = [(quote or field(row,"basis")) if located else ""] + [q for _,_,q,ok in references if ok]
+            verified_quotes = ([quote] if matched else []) + [q for _,_,q,ok in references if ok]
+            if verified_quotes and status != "不適用":
+                quotation_weight += part
+            missing = missing_facets(code,provided,reason) if with_ids else []
+            sufficient = bool(verified_quotes and with_ids and not conflict and not missing_facets(code,verified_quotes,reason))
+            if sufficient and status != "不適用":
+                sufficient_weight += part
+            confirmed = (status=="明示缺失" and matched and not conflict and
+                         bool(re.search(r"未(?:納入|執行|完成|揭露|取得|進行)|缺漏|未達|not (?:included|completed|disclosed)",quote,re.I)))
             if conflict:
                 conflicts.append(f"{criterion}｜佐證待查：{conflict}（{citation}）")
             if status in ("部分","明示缺失") and not conflict:
-                gaps.append(f"{criterion}｜{status}：{reason}（{citation}）")
-            if advice:
-                actions.append(f"{criterion}：{advice}")
+                label = "明示缺失" if confirmed else "待補證"
+                gaps.append(f"{criterion}｜{label}：{reason}（{citation}）")
+            if missing and status == "充分":
+                gaps.append(f"{criterion}｜引文尚未支持{'、'.join(missing)}，請核對原報告。")
             if reason and located and not conflict and len(highlights) < 3:
                 highlights.append(f"{criterion}：{reason}（{citation}）")
-            quote = field(row,"quote")
             heading = re.fullmatch(r"(?:FY\d{2,4}\s*)+|(?:table|figure|表|圖)\s*\d+[^0-9]*",quote,re.I)
             result = "保留分數"
             points = None
             unsupported = status == "充分" and (
                 norm(quote) in (norm(criterion),norm(category)) or
                 re.fullmatch(r"(?:有|已)?(?:提及|提到|揭露|列出|說明)(?:此|該)?(?:項目|主題|議題)?[。.]?",reason) or
-                (with_ids and not full_support(row, code, matched)))
+                missing or (with_ids and not full_support(dict(row,quote="；".join(filter(None,provided))), code, matched)))
             if unsupported:
                 result = "充分判斷缺少可核對的具體依據，保留分數"
+            if with_ids and status != "不適用":
+                advice = recommendation(code,advice,status,confirmed,unsupported or conflict or not sufficient)
+            if advice:
+                actions.append(f"{criterion}：{advice}")
             anchored = bool(quote or (with_ids and len(field(row,"basis")) >= 12 and field(row,"consistency")))
-            if located and anchored and not heading and reason and not conflict and not unsupported and (status != "明示缺失" or matched):
+            missing_proof = status == "明示缺失" and not (confirmed if with_ids else matched)
+            if located and anchored and not heading and reason and not conflict and not unsupported and not missing_proof:
                 if status == "不適用" and matched:
                     cap -= part
                     applicable -= part
@@ -169,12 +201,19 @@ def assessment(reply, original, registry, *, require_ids=False):
                         matched_weight += part
                     result = f"AI 暫評 {points:g}／{part:g}"
             findings[code] = dict(criterion=criterion, points=points, status=status, matched=matched,
+                                  sufficient=sufficient, missing=missing, references=references,
                                   citation=citation, reason=reason, advice=advice, conflict=conflict, result=result)
             lines.append(f"- {code if ids else ''} {criterion}｜AI 判讀：{status or '待確認'}｜{result}。{reason}")
             for key, label in (("basis","評估依據"),("consistency","一致性"),("review","缺口檢視")):
                 if field(row,key):
                     lines.append(f"  - {label}：{field(row,key)}")
             lines.append(f"  - 佐證：{citation}")
+            for purpose, note, _, _ in references:
+                lines.append(f"  - 補充佐證（{purpose or '其他'}）：{note}")
+            if with_ids:
+                support_label = ("尚缺" + "、".join(missing) if missing else
+                                 "相符引文涵蓋必要項目" if sufficient else "必要項目仍待核實")
+                lines.append(f"  - 證據充分性：{support_label}")
             if conflict:
                 lines.append(f"  - 佐證待查，暫停計分：{conflict}")
             if advice:
@@ -196,9 +235,9 @@ def assessment(reply, original, registry, *, require_ids=False):
         log_counts(diagnostics)
     extra = []
     for row, issue in unused:
-        extra.append(f"- {issue}｜{field(row,'id')} {field(row,'criterion')}：{field(row,'reason')}（{evidence(row)[0]}）")
+        extra.append(f"- {issue}｜{field(row,'id')} {field(row,'criterion')}：{qualify(field(row,'reason'))}（{evidence(row)[0]}）")
         if field(row,"advice"):
-            extra.append(f"  - 改善建議：{field(row,'advice')}")
+            extra.append(f"  - 改善建議：{qualify(field(row,'advice'))}")
     total = f"已評小計 {earned:g}／{covered:g}，保留總分待確認" if covered else "尚無可計分項目，保留總分"
     score = None
     if applicable and covered == applicable:
@@ -208,18 +247,30 @@ def assessment(reply, original, registry, *, require_ids=False):
             total += "（含未核實佐證，保留總分至人工確認）"
     comparisons = reply.get("comparisons")
     for row in comparisons if isinstance(comparisons,list) else []:
-        reason = field(row,"reason")
+        reason = qualify(field(row,"reason"))
         if not reason:
             continue
         src = registry.get(field(row,"source"))
-        if re.search(r"符合.{0,30}(規範|規定|要求|準則)|依法合規|fully compliant",reason,re.I):
+        if re.search(r"符合.{0,30}(規範|規定|要求|準則)|依法合規|已依循.{0,15}辦理|fully compliant|已合規",reason,re.I):
             reason = "模型提出的合規主張尚未核實，不作合規結論。"
+        requirement = field(row,"requirement")
+        if requirement:
+            rule = next((r for r in rules() if r.id == requirement and src and r.url == src["url"]), None)
+            if rule:
+                src = dict(src,section=rule.article,version=rule.version,effective=rule.effective)
+                reason = f"{rule.id} {rule.title}｜{rule.method}。{reason}"
+            else:
+                src = None
+                reason = "查核項目與來源無法對應，適用性待確認。"
         explanation = f"{applicability(src,year)} {reason}（{evidence(row)[0]}）"
         comparison_details.append((explanation, src))
     if not summary or summary in ("未提供摘要。","未提供摘要","無"):
         summary = f"依逐項結果彙整，已評權重 {covered:g}／{applicable:g}。"+ "\n".join(
             (conflicts + gaps + highlights)[:3] + actions[:1])
     limits = "摘要與評分為 AI 判讀。文字相符僅表示該頁出現引文。未獨立核實的圖表或摘述可能納入暫評，請按頁核對。未找到資料不代表確有缺失。本評估不構成官方 ESG 評等或合規認證。"
+    if with_ids:
+        limits = (f"適用權重 {applicable:g} 中，至少一筆引文相符 {quotation_weight:g}，相符引文涵蓋必要證據項目 {sufficient_weight:g}，AI 已評 {covered:g}。"
+                  "證據項目依文字線索初篩，不代表事實查證。外部原件未查閱。"+limits)
     kpis = []
     metrics = reply.get("kpis")
     for metric in metrics if isinstance(metrics,list) else []:
@@ -233,7 +284,8 @@ def assessment(reply, original, registry, *, require_ids=False):
                 and not conflicts and not (warnings and re.search(r"水|water",label,re.I))):
             kpis.append((label,value,metric["page"]))
     return dict(kind=kind, profile=profile, basic=basic, score=score, covered=covered, earned=earned,
-                matched=matched_weight, applicable=applicable, categories=categories, findings=findings,
+                matched=matched_weight, quotation_weight=quotation_weight, sufficient_weight=sufficient_weight,
+                applicable=applicable, categories=categories, findings=findings,
                 summary=summary, gaps=gaps, actions=actions, conflicts=conflicts, total=total,
                 comparisons=comparison_details, extra=extra, limits=limits, kpis=kpis)
 
@@ -280,6 +332,10 @@ def analyze_pdf(data,key, *, dashboard=None):
     original=pages(data)
     registry={f"S{i}":r for i,r in enumerate(sources(),1)}
     context={k:{f:r.get(f) for f in ("title","section","version","audience","obligation","published","effective","evidence")} for k,r in registry.items()}
+    for rule in rules():
+        for key, source in registry.items():
+            if source["url"] == rule.url:
+                context[key].setdefault("requirements",{})[rule.id] = [rule.article,rule.method,rule.effective]
     prompt=(ROOT/"pdf_prompt.txt").read_text("utf8")+"\n"+json.dumps({"永續子項代碼":CRITERIA,"量表":RUBRICS,"官方來源":context},ensure_ascii=False)
     try:
         with genai.Client(api_key=key,vertexai=False,http_options=types.HttpOptions(

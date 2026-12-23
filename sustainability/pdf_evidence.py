@@ -22,13 +22,15 @@ def response_schema():
 
     profile = {key:record("value") for key in ("公司","年度","邊界")}
     checks = record("id criterion status reason basis consistency review conflict advice")
+    checks["properties"]["support"] = {"type":"array","items":record("purpose"),"maxItems":4}
+    checks["required"].append("support")
     checks["properties"]["status"] = {"type":"string","enum":["充分","部分","明示缺失","不適用","證據不足"]}
     properties = {
         "type":{"type":"string","enum":["永續報告書","溫室氣體盤查","不相關"]},
         "summary":text,
         "profile":{"type":"object","properties":profile,"required":list(profile)},
         "checks":{"type":"array","items":checks},
-        "comparisons":{"type":"array","items":record("source reason")},
+        "comparisons":{"type":"array","items":record("source requirement reason")},
         "kpis":{"type":"array","items":record("label value")},
     }
     return {"type":"object","properties":properties,"required":list(properties)}
