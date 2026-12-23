@@ -22,7 +22,7 @@ def field(row, key):
 
 
 def normalize(text):
-    text = unicodedata.normalize("NFKC", text).replace("\u00ad", "").replace("\u200b", "")
+    text = unicodedata.normalize("NFKC", text).replace("\u00ad", "").replace("\u200b", "").replace("⻑","長")
     text = re.sub(r"(?<=[a-zA-Z])-\s*\n\s*(?=[a-z])", "", text)
     text = re.sub(r"[\s|│]+", " ", text).strip()
     return re.sub(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])", "", text)
@@ -100,9 +100,13 @@ def boundary_statement(pages):
     """只採同一節內的明示範圍，保留排除與章節例外。"""
     candidates = {}
     for number, page in enumerate(pages, 1):
-        if not re.search(r"報[告導]範[疇圍]|報[告導]邊界",page):
+        page = normalize(page)
+        if not re.search(r"報[告導]書?(?:期間與)?(?:範[疇圍]|邊界)|本報告書依合併報表",page):
             continue
-        for match in re.finditer(r"本報告書?(?:主要)?(?:涵蓋|範圍包括|範疇包括)[^。]{5,350}。",page):
+        for match in re.finditer(
+            r"本報告書?(?:(?:主要)?(?:涵蓋|範圍包括|範疇包括)|資訊揭露[期區]間[^。]{0,70}範疇(?:涵蓋|僅限)"
+            r"|依合併報表原則設定組織邊界|中以集團角度[^。]{1,60}揭露邊界)[^。]{5,450}。"
+            r"(?:其中[^。]{1,180}揭露範疇。)?(?:若揭露範疇[^。]{1,60}。)?",page):
             statement = match[0]
             if re.search(r"據點|子公司|廠區|營運實體",statement):
                 candidates.setdefault(normalize(statement), (number,statement))
@@ -118,15 +122,30 @@ def metadata(info, summary, pages, checks=()):
     fallback = summary_fields(summary)
     # 同一範圍的簡稱與完整名單不宜用字串全等判定矛盾。
     boundary = boundary_statement(pages)
+    if not boundary:
+        candidates = {}
+        for check in checks:
+            if field(check,"id") != "D1":
+                continue
+            for item in [check] + (check["support"][:4] if isinstance(check.get("support"),list) else []):
+                if not isinstance(item,dict) or not citation(item,pages)[2]:
+                    continue
+                text = normalize(field(item,"quote"))
+                if re.search(r"(?:本報告書?|報導範圍|報告邊界|揭露範疇)[^。]{0,75}(?:納入|涵蓋|包含)[^。]{0,90}(?:據點|子公司|廠區|營運實體)",text):
+                    candidates[text] = dict(value=text,page=item["page"],quote=item["quote"])
+        if len(candidates)==1:
+            boundary = next(iter(candidates.values()))
     # 僅從報告說明頁擷取報導者與期間，避免誤用發行年或比較年度。
     direct = {}
     for number, page in enumerate(pages[:12],1):
         text = normalize(page)
-        if "關於本報告" not in text and "報告期間" not in text:
+        if not re.search(r"關於本?報告|報告期間|本報告書|公司全名:",text):
             continue
         for label, pattern in (
-            ("公司",r"關於本報告書[:：]?([\u3400-\u9fffA-Za-z]{2,32}股份有限公司)\("),
-            ("年度",r"(?:本報告書主要揭露|報導期間[:為自]?)[^。;]{0,24}?((?:19|20)\d{2})年度?\("),
+            ("公司",r"(?:關於本報告書[:：]?|歡迎閱讀|本報告書為|公司全名:)([\u3400-\u9fffA-Za-z]{2,32}股份有限公司)(?=\(|股票代碼)"),
+            ("公司",r"本報告書為([A-Za-z][A-Za-z .,()&-]{2,85}(?:Limited|Inc\.|Corporation))\s*\(以下簡稱"),
+            ("年度",r"(?:本報告書主要揭露|本報告書資訊揭露[期區]間為|報導期間[:為自]?)[^。;]{0,24}?((?:19|20)\d{2})年度?\("),
+            ("年度",r"(?:本報告書揭露|本報告書主要報導期間為)((?:19|20)\d{2})年\d{1,2}月\d{1,2}日至\1年\d{1,2}月\d{1,2}日"),
         ):
             match = re.search(pattern,text)
             if match:
@@ -171,7 +190,8 @@ def metadata(info, summary, pages, checks=()):
             if not choices or normalize(name).casefold() in choices:
                 choices = {name:(name,source)}
         value, row = next(iter(choices.values())) if len(choices) == 1 else ("待確認", None)
-        if (re.search(r"待確認|不明|未知|可能|或|\b(?:unclear|or|unknown)\b",value,re.I)
+        if (re.search(r"待確認|不明|未知|可能|\b(?:unclear|unknown)\b",value,re.I)
+                or (re.search(r"或|\bor\b", value, re.I) and not (label=="邊界" and boundary))
                 or (label == "公司" and re.search(r"與|、|\band\b",value,re.I))
                 or CORRUPT.search(value)):
             value, row = "待確認", None
@@ -235,6 +255,15 @@ def check_claim(row, criterion, warnings):
         return [(Decimal(num.replace(",","")), unit) for num,unit in re.findall(pattern,unicodedata.normalize("NFKC",value))]
     actual, stated = amounts(quote), amounts(reason)
     if len(actual) == len(stated) == 1 and actual != stated:
+        from .pdf_metrics import UNITS, quantity
+        for pattern in (r"20\d{2}年度?",r"母公司|子公司|合併|集團",r"範疇[一二三123]|Scope\s*[123]",r"基準年|基期|預估|估算|目標"):
+            left, right = re.findall(pattern,quote), re.findall(pattern,reason)
+            if left != right and (left and right or "基期" in pattern):
+                return field(row,"conflict")
+        if actual[0][1] in UNITS and stated[0][1] in UNITS:
+            a,b = [quantity(str(value),unit) for value,unit in (actual[0],stated[0])]
+            if a[0] == b[0] and a[1] == b[1]:
+                return field(row,"conflict")
         if actual[0][0] == stated[0][0] or actual[0][1] == stated[0][1]:
             return "判讀與引文的數值或單位不一致，請核對年度、範圍與換算依據"
     return field(row,"conflict")

@@ -1,0 +1,104 @@
+"""以本份報告的明示事實初篩，保留成立條件與原頁。"""
+import re
+from datetime import date
+
+
+def report_facts(pages, year, profile):
+    facts, locations = {}, {}
+    intro = pages[:12]
+
+    def find(key, pattern, value=None, source=None):
+        hits = {}
+        for n, text in enumerate(source if source is not None else intro, 1):
+            for m in re.finditer(pattern, text, re.I):
+                hits.setdefault(value or m[1], n)
+        if len(hits) == 1:
+            facts[key], locations[key] = next(iter(hits.items()))
+
+    if year and "未獨立核實" not in profile["年度"]:
+        facts["報告年度"] = year
+    if profile["邊界"] != "待確認" and "未獨立核實" not in profile["邊界"]:
+        facts["組織邊界"] = profile["邊界"]
+    find("股票代碼",r"(?:股票代碼|股票代號|證券代號)[:為]?(\d{4,6})(?!\d)")
+    find("總部",r"(?:公司總部|總部位置|總部地址)[:為]([^,。; ]{2,16}?)(?=成立日期|[,。; ]|$)")
+    find("所在地",r"(?:公司所在地|登記地|總部位置|總部地址|企業總部)[:為](?:台灣|臺灣|臺北|台北|新北|臺中|台中|高雄|桃園|臺南|台南)", "台灣")
+    find("產業",r"(?:產業別|所屬產業)[:為]([\u3400-\u9fff]{1,15}?業)")
+    find("規模",r"實收資本額[:為]?((?:新[臺台]幣)?[\d,.]+\s*(?:佰萬|百萬|億|萬|千|仟)?元)")
+    find("上市櫃",r"(?:本公司(?:目前)?(?:為|係)|股票代碼:[臺台]灣證交所)(上市|上櫃)(?:公司|股票代號)")
+    find("編製依據",r"本報告書?[^。]{0,50}依(?:照|據|循)[臺台]灣證券交易所《上市公司編製與申報永續報告書作業辦法》辦理","上市公司規章")
+    if "股票代碼" in facts and "編製依據" in facts and "上市櫃" not in facts:
+        facts["上市櫃"] = "上市"
+        locations["上市櫃"] = locations["編製依據"]
+        facts["推定掛牌"] = True
+    identities = re.findall(r"本公司(?:目前)?(?:為|係)(上市|上櫃)公司"," ".join(intro))
+    if len(set(identities))>1 or any(re.search(r"終止上市|下市|並非上市|並非上櫃|更正為|終止上櫃|本公司.{0,8}不(?:是|屬)",t) for t in intro) or (
+            "編製依據" in facts and facts.get("上市櫃") == "上櫃"):
+        facts.pop("上市櫃",None)
+        locations.pop("上市櫃",None)
+    find("納管",r"本公司(?:屬於|為)公告納管事業","是")
+    find("盤查年度",r"盤查年度[:為]((?:19|20)\d{2})年")
+    for key, name in (("GRI","GRI"),("SASB","SASB"),("TCFD","TCFD"),("TNFD","TNFD"),
+                      ("ISSB",r"IFRS\s*S1(?:及|與|、)S2")):
+        find(key,rf"(?:本(?:公司|報告書?)(?:係|為|內容|撰寫)?(?:依循|依照|採用|遵循|依據|參照)[^。]{{0,90}}|(?:撰寫|編製)依據[^。]{{0,600}}?){name}(?![A-Za-z])","報告編製依據")
+    find("TWSAE 3000",r"TWSAE\s*3000[^。]{0,80}執行有限確信","有限確信",intro)
+    find("GHG Protocol",r"(?:(?:採用|依循|依據)GHG\s*Protocol|GHG\s*Protocol\)?為盤查標準)","盤查依據",pages)
+    find("ISO 14064-1",r"(?:執行|導入|採用)ISO\s*14064-1","盤查依據",pages)
+    for key in ("GRI","SASB","TCFD","TNFD","ISSB","GHG Protocol","ISO 14064-1"):
+        if key in facts and any(re.search(r"(?:未|不|停止)(?:採用|依循|導入|使用|遵循)\s*"+re.escape(key),t,re.I) for t in pages):
+            facts.pop(key)
+            locations.pop(key)
+    if "GHG Protocol" in facts and "盤查年度" not in facts and facts.get("報告年度"):
+        n = locations["GHG Protocol"]
+        if re.search(rf"{year}(?:年度?)?排放量",pages[n-1]):
+            facts["盤查年度"], locations["盤查年度"] = year,n
+    for key, prefix in (("版本比對日","報告發布日|報告發行日期|(?<!上次)(?<!預定)發行日期"),
+                        ("期間起日","報導期間自|報告期間自"),("盤查申報日","盤查申報日")):
+        dates = set(re.findall(rf"(?:{prefix})[:為]?(\d{{4}})年(\d{{1,2}})月(\d{{1,2}})日"," ".join(intro)))
+        if len(dates)==1:
+            try:
+                facts[key] = date(*map(int,dates.pop())).isoformat()
+            except ValueError:
+                pass
+    notes = [f"- {key}：{facts[key]}（PDF 第 {n} 頁" +
+             ("，依編製依據初推，掛牌身分待外部查證" if key=="上市櫃" and facts.get("推定掛牌") else "")+"）"
+             for key,n in locations.items()]
+    return facts, notes
+
+
+def screening(rule, facts, pages, evaluate):
+    cond = rule.condition
+    year = facts.get("報告年度")
+    applies, reason = evaluate(rule, facts)
+    kind = {"上市":"上市規章","上櫃":"上櫃規章","納管":"法定要求"}.get(cond,"自願框架／另核法定採用")
+    status = {True:"初步適用", False:"不適用", None:"資訊不足，待確認"}[applies]
+    if applies:
+        reason = f"依文件所載{cond}條件初篩，未核實外部資格"
+        if cond=="GRI" and not facts.get("版本比對日"):
+            reason = "明列編製依據，報導年度已在該版生效後；確切發布日待核"
+    if cond in ("上市","上櫃") and facts.get("上市櫃")==cond and (
+            facts.get("推定掛牌") or (year and rule.effective and int(rule.effective[:4])>year)):
+        status, reason = "有條件適用", "待確認掛牌、申報時點與當期條文，不溯及套用後續修訂"
+    if cond in ("上市","上櫃") and facts.get("推定掛牌") and facts.get("上市櫃")!=cond:
+        status, reason = "資訊不足，待確認", "編製依據指向其他市場，須核實掛牌身分"
+    detail = "不適用" if status=="不適用" else "證據不足"
+    if status=="初步適用":
+        detail = disclosure(rule.id, pages)
+    return (f"{rule.id} {rule.standard} {rule.article}｜{kind}｜{status}：{reason}。"
+            f"{detail}｜{rule.method}｜{rule.version}（生效 {rule.effective or '日期待確認'}） {rule.url}")
+
+
+def disclosure(code, pages):
+    # 僅就可定位的揭露要素描述涵蓋，不能從關鍵字推導合規。
+    for n,t in enumerate(pages,1):
+        if code=="GRI-03" and re.search(r"揭露期間為20\d\d年度?\(\d+月\d+日至\d+月\d+日\)",t) and "發行頻率為每年一次" in t:
+            return f"起訖與頻率揭露充分（PDF 第 {n} 頁）"
+        if code=="GRI-05" and re.search(r"本報告書?[^。]{0,16}(?:未設|未提供)聯絡窗口",t):
+            return f"已確認揭露缺失（文件明示未提供，PDF 第 {n} 頁）"
+        if code=="GRI-07" and re.search(r"本報告書?[^。]{0,100}有限確信",t):
+            return f"需外部查證（PDF 第 {n} 頁，核對確信意見書範圍與排除）"
+        patterns = {"GRI-01":"總部位置:","GRI-02":"範疇涵蓋[^。]{0,160}子公司",
+                    "GRI-05":"永續報告書[^。]{0,40}歡迎聯繫","MAT-02":"鑑別出.{0,16}重大主題",
+                    "GHG-02":"範疇.{1,16}基準年20[0-9]{2}"}
+        if code in patterns and re.search(patterns[code],t):
+            return f"部分揭露（PDF 第 {n} 頁，仍須逐項核對）"
+    return "證據不足，需逐項核對"

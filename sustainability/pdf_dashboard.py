@@ -76,7 +76,7 @@ def show_dashboard(data):
             st.progress(score / 100)
             st.caption(f"已評權重 {covered:g} / {cap:g}")
     with right.container(border=True, height="stretch"):
-        st.metric("原文核對相符權重", f"{matched:g} / {cap:g}" if cap else "不適用")
+        st.metric("已評項目中引文相符權重", f"{matched:g} / {cap:g}" if cap else "不適用")
         if cap:
             coverage_bar(matched, covered, cap)
         st.caption("文字相符僅代表引文出現在指定頁面。")
@@ -115,7 +115,8 @@ def show_dashboard(data):
         with st.expander("未納入計分的分析"):
             st.text("\n".join(data["extra"]))
     with st.expander("揭露缺失與待查事項"):
-        st.text("\n\n".join(data["conflicts"] + data["gaps"]) or "未列出具體缺失，仍須確認證據是否充分。")
+        st.caption("優先發現與改善")
+        st.text("\n\n".join(data["priorities"]) or "未列出具體缺失，仍須確認證據是否充分。")
     with st.expander("改善建議"):
         st.text("\n\n".join(data["actions"]) or "本次未提供具體建議。")
     with st.expander("台灣與國際規範比較"):

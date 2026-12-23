@@ -72,7 +72,79 @@ def corroborated(basis, numbers, pages):
     return False
 
 
-def resolve(row, pages, stats):
+def printed(text):
+    lines = [l for l in text.splitlines() if l.strip()]
+    spreads = set()
+    for line in lines:
+        spread = re.fullmatch(r"\s*(\d{1,4})\s+目錄.{0,120}?附錄\s+(\d{1,4})(?:\s.*)?",line)
+        if spread and int(spread[2]) == int(spread[1])+1:
+            spreads.add(f"{spread[1]}、{spread[2]}")
+    if spreads:
+        return spreads.pop() if len(spreads)==1 else ""
+    for line in lines[-2:] + lines[:2]:
+        label = re.fullmatch(r"\s*(?:第\s*)?([A-Z]-\d{1,3}|\d{1,4})(?:\s*頁)\s*|\s*([A-Z]-\d{1,3})\s*",line)
+        if label:
+            return label[1] or label[2]
+    return ""
+
+
+def recover(row, pages, index):
+    """跨頁搜尋只接受唯一長引文，不能依固定偏移量或數字片段改頁。"""
+    quote = field(row,"quote")
+    needle = normalize(quote)
+    raw = row.get("page") or row.get("printed_page")
+    if not raw or not 18 <= len(needle) <= 2000 or len(re.findall(r"[^\W\d_]",needle)) < 6:
+        return
+    hits = []
+    for n,text in enumerate(index,1):
+        if needle in text and citation(dict(page=n,quote=quote),pages)[2]:
+            hits.append(n)
+            if len(hits)>1:
+                return
+    if hits:
+        return hits[0]
+
+
+def table_locator(quote, index):
+    """表格跨欄排序可能不同。只回報可疑位置，絕不據此核發引文相符。"""
+    values = set(re.findall(r"(?<![\d.,+-])\d[\d,]*\.\d+(?!\d)",normalize(quote)))
+    if not 2 <= len(values) <= 20:
+        return
+    labels = re.findall(r"[\u3400-\u9fff]{3,}|[A-Za-z]{4,}",normalize(quote))
+    patterns = [re.compile(r"(?<![\d.,+-])"+re.escape(v)+r"(?!\d)") for v in values]
+    matches = [n for n,text in enumerate(index,1)
+               if all(v in text for v in values) and all(p.search(text) for p in patterns)
+               and any(label in text for label in labels)]
+    if len(matches)==1:
+        return matches[0]
+
+
+def resolve(row, pages, stats, index=None):
+    candidate, result = _resolve(row, pages, stats)
+    detail, valid, matched = result
+    if not matched and index is not None and field(row,"quote"):
+        number = recover(row,pages,index)
+        if number:
+            stats["recovered"] += 1
+            candidate = dict(row,page=number)
+            detail, valid, matched = citation(candidate,pages)
+            raw = row.get("page") or row.get("printed_page")
+            detail += f"（原標示 {str(raw)[:50]}，唯一引文重新定位）"
+        elif (n := table_locator(field(row,"quote"),index)):
+            label = printed(pages[n-1])
+            detail += f"（表格局部支持：PDF 第 {n} 頁" + (f"，印刷頁 {label}" if label else "") + "。數值與部分標籤同頁，欄位對應尚待查證）"
+    if matched:
+        label = printed(pages[candidate["page"]-1])
+        if label:
+            detail += f"（印刷頁 {label}）"
+    elif valid and field(row,"quote"):
+        nums = page_numbers(row.get("page"),len(pages))
+        if corroborated(field(row,"quote"),nums,pages):
+            detail += "（局部相符，僅供查找）"
+    return candidate, (detail,valid,matched)
+
+
+def _resolve(row, pages, stats):
     """優先核對結構化引文；說明中的頁碼僅作未核實的定位提示。"""
     nested = row.get("evidence") or row.get("references")
     items = nested if isinstance(nested,list) else [nested]

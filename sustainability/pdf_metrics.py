@@ -1,0 +1,191 @@
+"""只比對同一指標、期間、範疇、狀態與計量維度；保留原始數字。"""
+from decimal import Decimal as D
+import re
+import unicodedata
+
+UNITS = {}
+for dimension, factors in {
+    "元":{"元":1,"千元":1000,"仟元":1000,"萬元":10000,"百萬元":10**6,"佰萬元":10**6,"億元":10**8},
+    "MJ":{"kWh":"3.6","度":"3.6","萬度":36000,"MWh":3600,"GWh":3600000,"GJ":1000,"TJ":1000000},
+    "kgCO2e":{"kgCO2e":1,"tCO2e":1000,"公噸CO2e":1000,"公噸二氧化碳當量":1000},
+    "L":{"L":1,"公升":1,"升":1,"公秉":1000,"m3":1000,"立方公尺":1000,"千立方公尺":10**6,"百萬公升":10**6,"ML":10**6},
+    "%":{"%":1},"百分點":{"百分點":1}
+}.items():
+    UNITS.update({unit:(dimension,D(scale)) for unit,scale in factors.items()})
+
+NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+METRIC = r"綠色採購|總採購|環境管理支出|營收|能源消耗量|再生能源使用量|用電量|耗水量|取水量|排水量|溫室氣體排放量|碳排放量|排放量|女性高階主管占比"
+CLAIM = re.compile(rf"({METRIC})(?:金額|占比|比例|總計|合計|總額|實績|實際|達|約|為|:|新臺幣|新台幣|台幣|TWD|\s)*({NUMBER})\s*("+
+                   "|".join(sorted(UNITS,key=len,reverse=True))+r")(?![A-Za-z/])")
+
+
+def number(text):
+    return D(text.replace(",",""))
+
+
+def quantity(value,unit):
+    dim, scale = UNITS[unit]
+    return dim,number(value)*scale
+
+
+def claims(text, year):
+    for clause in re.split(r"[。；;\n]",unicodedata.normalize("NFKC",text)):
+        if re.search(r"美元|美金|人民幣|港幣|USD|EUR|日圓|歐元",clause):
+            continue
+        for m in CLAIM.finditer(clause):
+            segment = re.split(r"(?<!\d),|,(?!\d)",clause[:m.end()])[-1]
+            periods = re.findall(r"((?:19|20)\d\d)\s*年度?",segment)
+            bounds = re.findall(r"母公司|子公司|集團|合併|個體",segment)
+            scopes = re.findall(r"(?:範疇|Scope)\s*([123一二三](?:[、+及與][123一二三])*)",segment,re.I)
+            if len(periods)>1 or len(bounds)>1 or len(scopes)>1 or re.search("基準|基期|去年|前期|同比|預計|約|較|減少|增加|前年|上年度",segment):
+                continue
+            before = clause[:m.end()-len(segment)]
+            if not periods and re.search(r"(?:19|20)\d\d\s*年|母公司|合併|子公司|集團|預估|預測|預計|基期",before):
+                continue
+            if re.search(r"(?:(?:19|20)\d\d\s*[年/.-]?\s*(?:第?\d+[季月]|Q[1-4])|上半年|下半年|截至|累計)", segment):
+                continue
+            if re.match(r"\s*(?:目標|上限|以下|以上|/)",clause[m.end():]):
+                continue
+            period = int(periods[0]) if periods else year
+            if not period:
+                continue
+            mode = "目標" if re.search("目標|承諾",segment) else "估計" if re.search("估|預測|推算",segment) else "實績"
+            dim, value = quantity(m[2],m[3])
+            method = tuple(re.findall(r"市場基準|地[域區]基準|地點基準|位置基準",segment))
+            key = (m[1],dim,period,tuple(bounds),tuple(scopes),method,mode)
+            yield key, value, m[2]+m[3]
+
+
+def inconsistencies(summary, checks, pages, year):
+    sections = [("摘要",summary)]
+    for row in checks:
+        if not isinstance(row.get("id"),str):
+            continue
+        for key in ("reason","basis","consistency","review","quote"):
+            if isinstance(row.get(key),str):
+                sections.append((row["id"],row[key]))
+        if isinstance(row.get("support"),list):
+            sections.extend((row["id"],part["quote"]) for part in row["support"][:4]
+                            if isinstance(part,dict) and isinstance(part.get("quote"),str))
+    groups = {}
+    for section,text in sections:
+        for k,v,raw in claims(text,year):
+            groups.setdefault(k,{}).setdefault(v,{})[section] = raw
+    conflicts = {}
+    sources = {}
+    if any(len(values)>1 for values in groups.values()):
+        for n,text in enumerate(pages,1):
+            for k,v,raw in claims(text,year):
+                if k in groups and v in groups[k]:
+                    sources.setdefault(k,[]).append(f"PDF 第 {n} 頁 {raw}")
+    for key, values in groups.items():
+        if len(values)<2:
+            continue
+        refs = sources.get(key,[])
+        ordered = sorted(values)
+        ratio = ""
+        if ordered[0]>0:
+            multiple = ordered[-1]/ordered[0]
+            if multiple >= 2:
+                ratio = f"（相差 {multiple:,.4f}".rstrip("0").rstrip(".")+" 倍）"
+        parts = [f"{s} {raw}" for items in values.values() for s,raw in items.items()]
+        issue = (f"{key[2]} 年{key[0]}{key[-1]}數值矛盾待核對："+"、".join(parts[:6])+ratio+"。"+
+                 ("；".join(refs[:3]) or "未定位同口徑原文")+"。請財務及指標權責單位依原表、期間與合併範圍統一單位，逐項重算至差異為零。")
+        for items in values.values():
+            for section in items:
+                conflicts.setdefault(section,[]).append(issue)
+    return {k:" ".join(v) for k,v in conflicts.items()}
+
+
+def performance(original,year):
+    """只取具名、明示成果與期限的配對，不把不同年度或累計數互相比較。"""
+    results = []
+    if not year:
+        return results
+
+    def add(label, actual, target, due, page):
+        if (due < year or not re.search(r"減少|減量|占比|比例|比率|連動|比重|使用率",label)
+                or re.search(r"上限|以下|不得超過|少於|低於|離職|事故|職災|違規|不合格|超標率|損失|廢棄率|化石燃料",label)):
+            return
+        gap = number(target)-number(actual)
+        state = ("未到期，追蹤進度" if due>year else "當年未達標" if gap>0 else "當年達標")
+        role = ("採購" if "採購" in label else "人資與薪酬" if re.search("主管|薪酬",label) else "永續與營運")
+        records = ("採購總帳與綠色產品認證明細" if "採購" in label else
+                   "主管名冊及職級定義" if "主管" in label else
+                   "獎酬權重表及核定紀錄" if "薪酬" in label else
+                   "綠電憑證與總用電帳單" if "再生能源" in label else
+                   "基期及當期排放清冊" if "排放" in label else "原始統計表")
+        action = "追查未達原因並訂補正期限" if gap>0 and due==year else "逐年核對里程碑與基期"
+        results.append(f"{state}｜{label}：{year} 實績 {actual}%，{due} 目標 {target}%，"
+                       f"{'差距' if gap>=0 else '超出'} {abs(gap):f} 個百分點（PDF 第 {page} 頁）。"
+                       f"請{role}單位以{records}核對同範圍分子、分母並重算至揭露精度，{action}。")
+
+    for n,raw in enumerate(original,1):
+        text = unicodedata.normalize("NFKC",raw).replace("\r","")
+        lines = [l.strip() for l in text.splitlines() if l.strip()]
+        for i,line in enumerate(lines):
+            if not i:
+                continue
+            period = re.fullmatch(rf"{year}\s*年?\s*(?:成果|實績)\s*(20\d\d)\s*年?\s*目標",line)
+            if period and i+1<len(lines):
+                label = lines[i-1]
+                pair = re.fullmatch(r"(?:減少)?\s*(\d+(?:\.\d+)?)%\s+(?:減少)?\s*(\d+(?:\.\d+)?)%",lines[i+1])
+                if not pair:
+                    continue
+                # 雙欄並排時必須同時有兩組完整表頭與數值。
+                if lines[i+2:i+3]==[line] and i+3<len(lines):
+                    cols = re.fullmatch(r"(.+?(?:幅度|占比|比率))\s+(.+)",label)
+                    other = re.fullmatch(r"(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%",lines[i+3])
+                    if not cols or not other:
+                        continue
+                    label = cols[1]
+                    add(cols[2],*other.groups(),int(period[1]),n)
+                if "%" not in label:
+                    add(label,*pair.groups(),int(period[1]),n)
+            elif re.fullmatch(rf"{year}\s*成果",line) and i+3<len(lines):
+                pair = re.fullmatch(r"(\d+(?:\.\d+)?)% (20\d\d)\s*目標 (\d+(?:\.\d+)?)%"," ".join(lines[i+1:i+4]))
+                if pair:
+                    j=i-1
+                    while j>=0 and re.fullmatch(r"(?:[A-Z]+|20\d\d\s*(?:成果|目標))",lines[j]):
+                        j-=1
+                    if j>=0 and not re.search(r"%|目標",lines[j]):
+                        add(re.split(r"評比\s+",lines[j])[-1],pair[1],pair[3],int(pair[2]),n)
+        for m in re.finditer(rf"{year}\s*年[^。]{{0,24}}?(綠色採購|在地採購|本地採購)[^。]{{0,42}}?[占佔]總採購[^。]{{0,10}}?(\d+(?:\.\d+)?)%,(?:接近|超過|達成|未達)?(?:原訂|當年)\s*(\d+(?:\.\d+)?)%\s*目標",text):
+            add(m[1]+"占比",m[2],m[3],year,n)
+        for m in re.finditer(rf"PUE[^。\n]{{0,12}}由\s*(20\d\d)\s*年基準年\s*(\d+\.\d+)[^。\n]{{0,15}}{year}\s*年已(?:優化|降)至\s*(\d+\.\d+)",text):
+            base, actual = D(m[2]), D(m[3])
+            if base:
+                results.append(f"PUE｜{m[1]} 基期 {base}，{year} 實績 {actual}，基期減當期 {base-actual}，相對降幅 {(base-actual)*100/base:.2f}%（PDF 第 {n} 頁）。請機房營運單位核對同範圍總用電及資訊設備電量。")
+        limit = re.search(rf"{year}\s*年[^。]{{0,75}}(?:均無|並無|無任何|沒有|未有)[^。]{{0,35}}(?:裁罰|行政處分)[^。]{{0,40}}重大影響[^。]{{0,10}}。",text)
+        if limit:
+            results.append(f"待核實｜裁罰重大性（PDF 第 {n} 頁）：{limit[0].replace(chr(10),'')} 不能據此推論完全無裁罰。請法遵單位逐案核對處分清冊、金額與重大性門檻，分列重大及非重大件數。")
+    return list(dict.fromkeys(results))
+
+
+def verify_totals(summary, pages, year):
+    """僅驗算摘要明列的同一主體數對，兩數與合計須在同頁連續出現。"""
+    if not year:
+        return []
+    text = re.sub(r"\s+","",unicodedata.normalize("NFKC",summary))
+    results = []
+    pattern = rf"{year}年範疇一及範疇二溫室氣體排放量合計為({NUMBER})(公噸CO2e|tCO2e)\((母公司|子公司|集團)範疇一為({NUMBER})\2,範疇二為({NUMBER})\2\)"
+    for m in re.finditer(pattern,text):
+        total, first, second = map(number,(m[1],m[4],m[5]))
+        label = m[3]
+        for n,page in enumerate(pages,1):
+            if not (str(year) in page and label in page and "範疇一" in page and "範疇二" in page and "tCO2e" in page):
+                continue
+            if not re.search(r"(?<![\d.,])"+r"\s+".join(map(re.escape,(m[4],m[5],m[1])))+r"(?![\d.])",page):
+                continue
+            note = (f"算術覆核｜{year} {label}範疇一、二（PDF 第 {n} 頁）：{first} + {second} = {first+second} tCO2e。"
+                    "僅核對摘要所列數對與原表，非合併總量或獨立查驗。")
+            if first+second != total:
+                note += f"合計與摘要 {total} 矛盾，請碳管理單位逐欄核對至差額為零。"
+            else:
+                base = re.search(label+rf"範疇一及範疇二基準年為(20\d\d)年,排放量({NUMBER})\s*tCO2e",page)
+                if base and number(base[2]) and int(base[1])<year:
+                    drop = (1-total/number(base[2]))*100
+                    note += f"較 {base[1]} 基期 {base[2]} tCO2e 減量 {drop:.2f}%。"
+            results.append(note)
+            break
+    return results

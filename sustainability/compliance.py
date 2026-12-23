@@ -99,6 +99,10 @@ def applicability(rule, p):
         return None, "組織邊界待確認"
     basis = p.get("期間起日") if cond == "ISSB" else p.get("盤查申報日" if cond == "納管" else "版本比對日")
     if rule.effective and not basis:
+        # 完整報導年度已在準則生效後，僅作自願框架初篩，不推造發行日期。
+        if (cond == "GRI" and p.get("GRI") == "報告編製依據" and
+                f"{p[year_field]}-01-01" >= rule.effective):
+            return True, "報導年度在準則生效後，發布日待核"
         return None, "需確認準則期間起日或發布／申報時點"
     if rule.effective and date.fromisoformat(basis) < date.fromisoformat(rule.effective):
         if domestic:

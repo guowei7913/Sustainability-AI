@@ -92,6 +92,8 @@ def test_pdf_upload_to_download(monkeypatch):
         for item in (pipeline.VERSION,company,"2025",scope,data["coverage"],"補充佐證（報導者）",
                      "補充佐證（納入實體）","GRI-02","差額","證據不足（模型原判：充分）",*data["screening"]):
             assert item in report and item in visible, item
+        assert data["priorities"]
+        assert all(line in report and line in visible for line in data["priorities"])
         app.session_state["analysis_version"] = "old"
         app.run()
         assert "report" not in app.session_state and not app.get("download_button")

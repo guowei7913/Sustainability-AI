@@ -12,7 +12,7 @@ FACETS = {
     "E1": (("排放類別",r"範疇[一二三123]|直接排放|scope\s*[123]|direct emissions"),
            ("排放量與單位",r"[\d,.]+\s*(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2)|(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2e?).{0,12}\d")),
     "E2": (("執行措施",r"汰換|導入|施作|改造|安裝|完成|改善|installed|implemented|replaced"),
-           ("量化實績",r"\d[\d,.]*\s*(?:%|度|公噸|公斤|噸|立方|[kmg]wh|[gt]j|tco2|m3)")),
+           ("量化實績",r"\d[\d,.]*\s*(?:%|萬?度|公噸|公斤|噸|立方|[kmg]wh|[gt]j|tco2|m3)|PUE[^。]{0,80}(?:優化至|降至|實測|實績|為|達|was|to)\s*\d+\.\d+")),
     "S1": (("受益對象",r"員工|同仁|人員|勞工|職員|學生|學員|社區|供應商|employees|workers|students|community"),
            ("實際措施",r"舉辦|辦理|提供|參訓|受訓|開設|完成|參加|培訓|補助|訓練|推動|trained|provided|implemented")),
     "S2": (("量化結果", r"\d[\d,.]*\s*(?:%|人|小時|件|hours|employees)|(?:比率|頻率|rate)\s*[\d.]+"),
