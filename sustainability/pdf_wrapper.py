@@ -2,6 +2,7 @@
 import json
 import re
 import unicodedata
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from google import genai
 from google.genai import types
 
 from .catalog import sources
+from .pdf_evidence import log_counts, resolve, response_schema
 from .pdf_checks import (CRITERIA, FUTURE, applicability, check_claim, citation as check_citation,
                          document_warnings, field, full_support, metadata)
 
@@ -96,6 +98,7 @@ def assessment(reply, original, registry, *, require_ids=False):
     grouped = {}
     unused = []
     findings = {}
+    diagnostics = Counter()
     names = {norm(name):name for _,_,*criteria in rubric for name in criteria}
     for row in checks:
         code = field(row, "id")
@@ -132,7 +135,7 @@ def assessment(reply, original, registry, *, require_ids=False):
             row = matches[0]
             status = field(row,"status")
             reason, advice = field(row,"reason"), field(row,"advice")
-            citation, located, matched = evidence(row)
+            row, (citation, located, matched) = resolve(row, original, diagnostics)
             conflict = check_claim(row, criterion, warnings)
             if conflict:
                 conflicts.append(f"{criterion}｜佐證待查：{conflict}（{citation}）")
@@ -141,7 +144,7 @@ def assessment(reply, original, registry, *, require_ids=False):
             if advice:
                 actions.append(f"{criterion}：{advice}")
             if reason and located and not conflict and len(highlights) < 3:
-                highlights.append(f"{criterion}：{reason}（PDF 第 {row['page']} 頁）")
+                highlights.append(f"{criterion}：{reason}（{citation}）")
             quote = field(row,"quote")
             heading = re.fullmatch(r"(?:FY\d{2,4}\s*)+|(?:table|figure|表|圖)\s*\d+[^0-9]*",quote,re.I)
             result = "保留分數"
@@ -152,7 +155,8 @@ def assessment(reply, original, registry, *, require_ids=False):
                 (with_ids and not full_support(row, code, matched)))
             if unsupported:
                 result = "充分判斷缺少可核對的具體依據，保留分數"
-            if located and not heading and reason and not conflict and not unsupported and (status != "明示缺失" or matched):
+            anchored = bool(quote or (with_ids and len(field(row,"basis")) >= 12 and field(row,"consistency")))
+            if located and anchored and not heading and reason and not conflict and not unsupported and (status != "明示缺失" or matched):
                 if status == "不適用" and matched:
                     cap -= part
                     applicable -= part
@@ -167,7 +171,7 @@ def assessment(reply, original, registry, *, require_ids=False):
             findings[code] = dict(criterion=criterion, points=points, status=status, matched=matched,
                                   citation=citation, reason=reason, advice=advice, conflict=conflict, result=result)
             lines.append(f"- {code if ids else ''} {criterion}｜AI 判讀：{status or '待確認'}｜{result}。{reason}")
-            for key, label in (("basis","評估依據"),("consistency","一致性")):
+            for key, label in (("basis","評估依據"),("consistency","一致性"),("review","缺口檢視")):
                 if field(row,key):
                     lines.append(f"  - {label}：{field(row,key)}")
             lines.append(f"  - 佐證：{citation}")
@@ -186,6 +190,10 @@ def assessment(reply, original, registry, *, require_ids=False):
         percent = float(got * 100 / cap) if cap and assessed == cap else None
         categories.append((category, percent, detail, lines))
 
+    if checks:
+        diagnostics["checks"] = len(checks)
+        diagnostics["scored"] = sum(item["points"] is not None for item in findings.values())
+        log_counts(diagnostics)
     extra = []
     for row, issue in unused:
         extra.append(f"- {issue}｜{field(row,'id')} {field(row,'criterion')}：{field(row,'reason')}（{evidence(row)[0]}）")
@@ -277,7 +285,8 @@ def analyze_pdf(data,key, *, dashboard=None):
         with genai.Client(api_key=key,vertexai=False,http_options=types.HttpOptions(
                 timeout=90000,retry_options=types.HttpRetryOptions(attempts=1))) as client:
             response=client.models.generate_content(model=MODEL,contents=[prompt,types.Part.from_bytes(data=data,mime_type="application/pdf")],
-                config=types.GenerateContentConfig(temperature=0,response_mime_type="application/json",max_output_tokens=16384))
+                config=types.GenerateContentConfig(temperature=0,response_mime_type="application/json",
+                    response_json_schema=response_schema(),max_output_tokens=16384))
             if not response.candidates or response.candidates[0].finish_reason != types.FinishReason.STOP:
                 raise ValueError("模型未完成文件分析。")
             reply=json.loads(response.text)

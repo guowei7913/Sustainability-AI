@@ -90,7 +90,7 @@ def summary_fields(summary):
         period = re.fullmatch(r"(?:報導年度|報告年度|報導期間|報告期間|reporting (?:year|period))\s*(?:[:為是]|is )\s*(?:FY\s*)?" + year + r"(?:年度?)?", clause, re.I)
         if period:
             result["年度"].append(period[1])
-    boundary = r"(?:^|[。;,\n]|\.\s+)\s*(?:報導範圍|報告範圍|組織邊界|報導邊界|報告邊界|(?:the )?reporting (?:scope|boundary))\s*(?:主要)?(?:涵蓋|包括|包含|為|:|covers |includes |is )\s*([^。;\n]{2,250}?)(?=。|;|\n|\.\s|$)"
+    boundary = r"(?:^|[。;,\n]|\.\s+)\s*(?:報導範圍|報告範圍|組織邊界|報導邊界|報告邊界|邊界|(?:the )?reporting (?:scope|boundary))\s*(?:主要)?(?:涵蓋|包括|包含|為|:|covers |includes |is )\s*([^。;\n]{2,250}?)(?=,並(?:經|由|於)|。|;|\n|\.\s|$)"
     for value in re.findall(boundary, text, re.I):
         result["邊界"].append(value.rstrip("."))
     return result
@@ -192,20 +192,34 @@ def check_claim(row, criterion, warnings):
 
 
 def full_support(row, code, matched):
-    """新量表先檢查必要佐證；未核實時保留判讀，不自行降為半分。"""
-    if not matched or not field(row,"basis") or not field(row,"consistency"):
+    """充分須有實質依據及交叉核對；逐字相符另計權重。"""
+    basis, review = field(row,"basis"), field(row,"review")
+    if not basis or not field(row,"consistency"):
         return False
-    quote = field(row,"quote")
+    quote = field(row,"quote") or basis
+    if not matched and (len(normalize(basis)) < 12 or len(normalize(quote)) < 8):
+        return False
+    if "review" in row:
+        if not re.search(r"第\s*\d+|頁|表|註|附錄|p\.\s*\d+",review,re.I):
+            return False
+        if re.search(r"仍缺|未揭露|無法核對|未能確認|缺少必要|重大缺口尚|未說明", review):
+            return False
+        if not field(row,"advice") or re.fullmatch(r"(?:建議)?(?:持續改善|持續追蹤|維持現狀|無)[。.]?",field(row,"advice")):
+            return False
     if re.search(r"僅提及|無法核對|未能比對|無法確認|not verifiable",field(row,"consistency"),re.I):
         return False
     if code in ("E1","E2","S2","T1"):
         numbers = re.findall(r"(?<![\dA-Za-z])\d+(?:[.,]\d+)*(?!\d)",quote)
-        if not numbers:
+        if not any(not re.fullmatch(r"(?:19|20)\d{2}", n) for n in numbers):
             return False
     if code == "E1":
         return bool(re.search(r"公噸|噸|公斤|tonnes?|(?:kg|t|mt)\s*CO[2₂]",quote,re.I))
     if code == "D1":
         return bool(re.search(r"(?:19|20)\d{2}|FY\d{2}",quote,re.I))
+    if code == "T1" and not matched and not re.search(r"基準|基期|baseline|base year",basis,re.I):
+        return False
+    if code == "Q2" and not matched and not re.search(r"排除|未涵蓋|限於|標的清單|附表|exclude|selected",basis+review,re.I):
+        return False
     return not re.fullmatch(r"(?:本公司)?(?:重視|關注|提及|揭露).{0,12}[。.]?",quote)
 
 
