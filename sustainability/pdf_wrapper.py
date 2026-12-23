@@ -1,8 +1,11 @@
 """單次 Gemini PDF 分析；Python 驗證引用並計算自訂分數。"""
 import json
+import hashlib
+import subprocess
 import re
 import unicodedata
 from collections import Counter
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -13,13 +16,31 @@ from google.genai import types
 from .catalog import sources
 from .pdf_evidence import log_counts, resolve, response_schema
 from .pdf_quality import missing_facets, qualify, recommendation
-from .compliance import rules
+from .compliance import rules, applicability as rule_applicability
 from .pdf_checks import (CRITERIA, FUTURE, applicability, check_claim, citation as check_citation,
                          document_warnings, field, full_support, metadata)
 
 MODEL = "gemini-3.5-flash-lite"
 LIMIT = 24 * 1024**2
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def implementation_version():
+    digest = hashlib.sha256()
+    for name in ("pdf_app.py","pdf_prompt.txt","sustainability/pdf_wrapper.py",
+                 "sustainability/pdf_quality.py","sustainability/pdf_checks.py",
+                 "sustainability/pdf_evidence.py","sustainability/pdf_dashboard.py",
+                 "sustainability/rulebook.json","sustainability/baseline.json","sustainability/compliance.py"):
+        digest.update((ROOT/name).read_bytes().replace(b"\r\n",b"\n"))
+    try:
+        commit = subprocess.check_output(["git","rev-parse","--short=10","HEAD"], cwd=ROOT,
+                                         stderr=subprocess.DEVNULL, timeout=2, text=True).strip()
+    except (OSError, subprocess.SubprocessError):
+        commit = "PDF"
+    return f"{commit} · {digest.hexdigest()[:12]}"
+
+
+VERSION = implementation_version()
 REPORT = [
     ("揭露完整性",20,"報導期間與邊界","重大影響與管理"),
     ("環境與碳管理",30,"排放績效與單位","環境措施與量化結果"),
@@ -67,12 +88,50 @@ def norm(value):
     return "".join(unicodedata.normalize("NFKC",value).split())
 
 
+def screen_rules(original, year, profile):
+    """只根據文件的明確陳述初篩，不從公司名稱或引用規範推定法定身分。"""
+    intro = norm("\n".join(original[:12]))
+    facts = {"報告年度":year}
+    if profile["邊界"] != "待確認" and "未獨立核實" not in profile["邊界"]:
+        facts["組織邊界"] = profile["邊界"]
+    if re.search(r"本(?:公司|報告書)(?:係|為)?依循[^。]{0,90}GRI[^。]{0,30}準則",intro):
+        facts["GRI"] = "文件明示採用，效力待確認"
+    for standard, pattern in (("ISSB", r"IFRSS1(?:及|與|、)S2"),("GHG Protocol",r"GHGProtocol")):
+        if re.search(r"本(?:公司|報告書)(?:係|為)?(?:採用|依循)"+pattern,intro,re.I):
+            facts[standard] = "文件明示採用，效力待確認"
+    for name, prefix in (("版本比對日","報告發布日|發行日期"),("期間起日","報導期間自|報告期間自"),("盤查申報日","盤查申報日")):
+        dates = set(re.findall(rf"(?:{prefix})[:為]?(\d{{4}})年(\d{{1,2}})月(\d{{1,2}})日",intro))
+        if len(dates) == 1:
+            try:
+                facts[name] = date(*map(int,dates.pop())).isoformat()
+            except ValueError:
+                continue
+    for label, pattern in (("所在地",r"(?:公司所在地|登記地)[:為](台灣|臺灣)"),
+                           ("上市櫃",r"本公司(?:目前)?(?:為|係)(上市|上櫃)公司"),
+                           ("納管",r"本公司(?:屬於|為)(公告納管事業)"),
+                           ("盤查年度",r"盤查年度[:為]((?:19|20)\d{2})年")):
+        values = set(re.findall(pattern,intro))
+        if len(values) == 1:
+            value = values.pop()
+            facts[label] = {"臺灣":"台灣","公告納管事業":"是"}.get(value,value)
+    if re.search(r"終止上市|下市|並非上市|並非上櫃|更正為",intro):
+        facts.pop("上市櫃",None)
+    results = []
+    for rule in rules():
+        applies, reason = rule_applicability(rule,facts)
+        status = {True:"初步適用", False:"條件不符", None:"待確認"}[applies]
+        if applies:
+            reason = f"文件所述條件初步符合，須核對原件與{rule.condition}資格"
+        results.append(f"{rule.id} {rule.standard} {rule.article}｜{status}：{reason}")
+    return results
+
+
 def assessment(reply, original, registry, *, require_ids=False):
     if not isinstance(reply,dict):
         raise ValueError("模型未提供有效報告。")
     kind=reply.get("type")
     if kind=="不相關":
-        return {"kind":kind}
+        return {"kind":kind,"version":VERSION}
     if not isinstance(kind,str) or kind not in RUBRICS:
         raise ValueError("分類或評分回覆無效。")
     rubric=RUBRICS[kind]
@@ -203,7 +262,10 @@ def assessment(reply, original, registry, *, require_ids=False):
             findings[code] = dict(criterion=criterion, points=points, status=status, matched=matched,
                                   sufficient=sufficient, missing=missing, references=references,
                                   citation=citation, reason=reason, advice=advice, conflict=conflict, result=result)
-            lines.append(f"- {code if ids else ''} {criterion}｜AI 判讀：{status or '待確認'}｜{result}。{reason}")
+            judgement = status or "待確認"
+            if with_ids and status in ("充分","明示缺失") and points is None:
+                judgement = f"證據不足（模型原判：{status}）"
+            lines.append(f"- {code if ids else ''} {criterion}｜AI 判讀：{judgement}｜{result}。{reason}")
             for key, label in (("basis","評估依據"),("consistency","一致性"),("review","缺口檢視")):
                 if field(row,key):
                     lines.append(f"  - {label}：{field(row,key)}")
@@ -283,7 +345,10 @@ def assessment(reply, original, registry, *, require_ids=False):
                 and norm(label+value) in norm(quote) and evidence(metric)[2]
                 and not conflicts and not (warnings and re.search(r"水|water",label,re.I))):
             kpis.append((label,value,metric["page"]))
-    return dict(kind=kind, profile=profile, basic=basic, score=score, covered=covered, earned=earned,
+    coverage = (f"適用權重 {applicable:g}｜至少一筆引文相符 {quotation_weight:g}｜"
+                f"相符引文涵蓋必要證據 {sufficient_weight:g}｜AI 已評 {covered:g}") if with_ids else ""
+    return dict(kind=kind, version=VERSION, screening=screen_rules(original,year,profile), coverage=coverage,
+                profile=profile, basic=basic, score=score, covered=covered, earned=earned,
                 matched=matched_weight, quotation_weight=quotation_weight, sufficient_weight=sufficient_weight,
                 applicable=applicable, categories=categories, findings=findings,
                 summary=summary, gaps=gaps, actions=actions, conflicts=conflicts, total=total,
@@ -292,11 +357,11 @@ def assessment(reply, original, registry, *, require_ids=False):
 
 def markdown(data):
     if data["kind"] == "不相關":
-        return "# Sustainability AI\n\n## 不相關文件\n此文件未辨識為永續報告或溫室氣體盤查，不予評分。"
+        return f"# Sustainability AI\n\n分析版本 {data['version']}\n\n## 不相關文件\n此文件未辨識為永續報告或溫室氣體盤查，不予評分。"
     lines = [
-        "# Sustainability AI", "", f"## {data['kind']}｜{data['total']}", "", "## 執行摘要",
+        "# Sustainability AI", "", f"分析版本 {data['version']}", "", f"## {data['kind']}｜{data['total']}", "", "## 執行摘要",
         data["summary"], "", "## 揭露品質評分（AI 暫評）",
-        f"已評權重 {data['covered']:g}／{data['applicable']:g}，其中引文與指定頁文字相符的權重為 {data['matched']:g}。",
+        data["coverage"], "", f"已評權重 {data['covered']:g}／{data['applicable']:g}，其中引文與指定頁文字相符的權重為 {data['matched']:g}。",
         "各類兩項等權。充分、部分、明示缺失分別計全分、半分、零分。證據不足保留分數，已核對的不適用項目排除後換算。", "",
     ]
     lines.extend("- " + detail for _,_,detail,_ in data["categories"])
@@ -314,6 +379,8 @@ def markdown(data):
             lines.append(f"  - [{src['title']}]({src['url']})，{src['section']}，{src['version']}，{src['obligation']}。")
     if not data["comparisons"]:
         lines.append("缺乏可核對的比較資料。")
+    lines.extend(["",f"### 適用性初篩（{len(data['screening'])} 項）",""])
+    lines.extend("- "+line for line in data["screening"])
     return "\n".join([*lines, "", "## 判讀限制", data["limits"]])
 
 

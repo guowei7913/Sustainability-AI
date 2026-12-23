@@ -6,7 +6,7 @@ from time import monotonic
 
 import streamlit as st
 
-from sustainability.pdf_wrapper import analyze_pdf, pages
+from sustainability.pdf_wrapper import VERSION, analyze_pdf, pages
 from sustainability.provider import reserve_call
 from sustainability.pdf_dashboard import show_dashboard
 
@@ -28,6 +28,11 @@ def setting(name):
 st.set_page_config(page_title="Sustainability AI｜PDF 評估")
 st.html(Path(__file__).resolve().parent / "sustainability" / "style.css")
 st.title("Sustainability AI")
+st.caption(f"分析版本 {VERSION}")
+if st.session_state.get("analysis_version") != VERSION:
+    st.session_state.pop("report",None)
+    st.session_state.pop("dashboard",None)
+    st.session_state.analysis_version = VERSION
 st.write("上傳公開永續報告或溫室氣體盤查 PDF，查看揭露品質分數、原文證據與改善建議。此入口僅支援 PDF。")
 upload=st.file_uploader("選擇 PDF（最多 24 MiB、500 頁）",type=["pdf"],max_upload_size=24)
 key=setting("GEMINI_API_KEY")

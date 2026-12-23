@@ -90,7 +90,7 @@ def summary_fields(summary):
         period = re.fullmatch(r"(?:報導年度|報告年度|報導期間|報告期間|reporting (?:year|period))\s*(?:[:為是]|is )\s*(?:FY\s*)?" + year + r"(?:年度?)?", clause, re.I)
         if period:
             result["年度"].append(period[1])
-    boundary = r"(?:^|[。;,\n]|\.\s+)\s*(?:報導範圍|報告範圍|組織邊界|報導邊界|報告邊界|邊界|(?:the )?reporting (?:scope|boundary))\s*(?:主要)?(?:涵蓋|包括|包含|為|:|covers |includes |is )\s*([^。;\n]{2,250}?)(?=,並(?:經|由|於)|。|;|\n|\.\s|$)"
+    boundary = r"(?:^|[。;,\n]|\.\s+)\s*(?:報導範圍|報告範圍|報告範疇|組織邊界|報導邊界|報告邊界|邊界|(?:the )?reporting (?:scope|boundary))\s*(?:主要)?(?:涵蓋|包括|包含|為|:|covers |includes |is )\s*([^。;\n]{2,250}?)(?=,並(?:經|由|於)|。|;|\n|\.\s|$)"
     for value in re.findall(boundary, text, re.I):
         result["邊界"].append(value.rstrip("."))
     return result
@@ -118,6 +118,19 @@ def metadata(info, summary, pages, checks=()):
     fallback = summary_fields(summary)
     # 同一範圍的簡稱與完整名單不宜用字串全等判定矛盾。
     boundary = boundary_statement(pages)
+    # 僅從報告說明頁擷取報導者與期間，避免誤用發行年或比較年度。
+    direct = {}
+    for number, page in enumerate(pages[:12],1):
+        text = normalize(page)
+        if "關於本報告" not in text and "報告期間" not in text:
+            continue
+        for label, pattern in (
+            ("公司",r"關於本報告書[:：]?([\u3400-\u9fffA-Za-z]{2,32}股份有限公司)\("),
+            ("年度",r"(?:本報告書主要揭露|報導期間[:為自]?)[^。;]{0,24}?((?:19|20)\d{2})年度?\("),
+        ):
+            match = re.search(pattern,text)
+            if match:
+                direct.setdefault(label,{})[match[1]] = dict(value=match[1],page=number,quote=match[0])
     if not fallback["邊界"]:
         for check in checks:
             if field(check,"id") == "D1":
@@ -145,12 +158,18 @@ def metadata(info, summary, pages, checks=()):
         for value, row in options.items():
             key = normalize(value).casefold()
             if label == "年度":
-                year = re.fullmatch(r"(?:fy\s*)?((?:19|20)\d{2})(?:年度?)?", key)
+                year = re.fullmatch(r"(?:fy\s*)?((?:19|20)\d{2})(?:年度?)?(?:\([^()]*\))?", key)
                 if not year:
                     choices.clear()
                     break
                 value = key = year[1]
+            if label == "公司":
+                key = re.sub(r"(?<=有限公司)\([^()]*\)$","",key)
             choices.setdefault(key, (value, row))
+        if len(direct.get(label,{})) == 1:
+            name, source = next(iter(direct[label].items()))
+            if not choices or normalize(name).casefold() in choices:
+                choices = {name:(name,source)}
         value, row = next(iter(choices.values())) if len(choices) == 1 else ("待確認", None)
         if (re.search(r"待確認|不明|未知|可能|或|\b(?:unclear|or|unknown)\b",value,re.I)
                 or (label == "公司" and re.search(r"與|、|\band\b",value,re.I))
@@ -198,6 +217,8 @@ def document_warnings(pages, summary):
 
 def check_claim(row, criterion, warnings):
     reason, quote = field(row,"reason"), field(row,"quote")
+    if criterion == "進度與差距處理" and re.search(r"碳費情境|風險情境|情境下|財務影響|scenario|projected financial",quote,re.I):
+        return "情境推估或財務影響無法單獨證明當期目標進度與差距處理"
     if CORRUPT.search(quote + " " + reason):
         return "疑似文字損毀，請回查 PDF"
     for warning in warnings:
@@ -231,8 +252,6 @@ def full_support(row, code, matched):
         if not re.search(r"第\s*\d+|頁|表|註|附錄|p\.\s*\d+",review,re.I):
             return False
         if re.search(r"仍缺|未揭露|無法核對|未能確認|缺少必要|重大缺口尚|未說明", review):
-            return False
-        if not field(row,"advice") or re.fullmatch(r"(?:建議)?(?:持續改善|持續追蹤|維持現狀|無)[。.]?",field(row,"advice")):
             return False
     if re.search(r"僅提及|無法核對|未能比對|無法確認|not verifiable",field(row,"consistency"),re.I):
         return False

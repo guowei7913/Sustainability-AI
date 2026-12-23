@@ -63,7 +63,9 @@ def recommendation(code, advice, status, confirmed, missing):
     if code not in TASKS:
         return advice
     label = "已證實缺失補正" if confirmed else ("選擇性改善" if status=="充分" and not missing else "補證與核對")
-    if not re.search(r"核對|勾稽|重算|比對|驗收|抽查|對帳|查核", advice) or not re.search(r"職能|部門|部|組|單位|主管|人員|團隊|委員會",advice):
+    if (not re.search(r"核對|勾稽|重算|比對|驗收|抽查|對帳|查核",advice)
+            or not re.search(r"職能|部門|部|組|單位|主管|人員|團隊|委員會",advice)
+            or not re.search(r"紀錄|清單|名單|欄位|明細|差額|表|數值|發票|原始|台帳|決議|數據|筆",advice)):
         owner = {"D":"永續報告編製","E":"環境管理","S":"人力資源","G":"公司治理","T":"目標管理","Q":"資料管理"}[code[0]]
         advice = f"建議由{owner}職能{TASKS[code]}，將每筆差異標明原因與處理狀態。"
     return f"{advice}（{label}）"

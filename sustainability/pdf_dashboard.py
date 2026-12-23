@@ -61,6 +61,8 @@ def show_dashboard(data):
     score = data["score"]
     matched, cap = data["matched"], data["applicable"]
     covered = data["covered"]
+    if data["coverage"]:
+        st.caption(data["coverage"])
     left, right = st.columns(2)
     with left.container(border=True, height="stretch"):
         if score is None:
@@ -127,6 +129,8 @@ def show_dashboard(data):
                 st.link_button(source["title"], source["url"])
             else:
                 st.caption("官方來源無法核對，法規解讀待確認。")
+        st.caption(f"適用性初篩（{len(data['screening'])} 項）")
+        st.text("\n".join(data["screening"]))
     with st.expander("評估限制"):
         st.text(data["limits"])
         st.caption("請對照原頁確認亂碼與數值單位。用水體積與重量須有換算依據，分組平均時數須按各組人數加權，不能直接相加。報告書確信與溫室氣體盤查查驗須分別核對範圍。")
