@@ -51,6 +51,8 @@ def report_facts(pages, year, profile):
         find("營運地",r"營運涵蓋地區[:為]?[臺台]灣","台灣")
     if "總部" not in facts:
         find("總部",rf"(?<!子公司)(?<!母公司)(?<!關係企業)總公司地址[:為]?({tw_city}[^,。;]{{0,48}}?)(?=營運涵蓋地區|公司官網|[,。;]|$)")
+    if issuer and "總部" not in facts:
+        find("總部",rf"(?:^|[。;]){issuer}(?:股份有限公司)?設於({tw_city}[^。;]{{0,36}})。總部(?:包含|位於|設於)")
     find("設立法域",r"本公司(?:為|係)?依(?:據)?中華民國公司法(?:組織)?設立","台灣",pages)
     if issuer:
         find("股票代碼",rf"公司簡介{re.escape(facts['公司'])}\(股票代[號碼]:(\d{{4,6}})(?!\d)",source=pages)
@@ -108,7 +110,19 @@ def report_facts(pages, year, profile):
             and not facts.get("上市櫃") and not any(re.search("轉上市|終止上櫃|下櫃|本公司.{0,6}(?:非上櫃|未上櫃|不是上櫃|上市公司)",t) for t in pages)):
         facts["上市櫃"],locations["上市櫃"] = "上櫃",locations["氣候揭露依據"]
         facts["推定掛牌"] = True
+    # 僅採報導者的直接掛牌陳述，不採評鑑、客戶或附錄引用。
+    subject = rf"(?:本公司|{re.escape(facts['公司'])})" if issuer else "本公司"
+    direct = set()
+    for n,t in enumerate(intro,1):
+        for m in re.finditer(rf"{subject}(?:目前)?(?:是|為|係|於|在)(?:[臺台]灣)?(證券櫃檯買賣中心|證券交易所)掛牌交易",t):
+            direct.add(("上櫃" if "櫃檯" in m[1] else "上市",n))
+        if re.search(rf"{subject}(?:目前)?(?:是|為|係)?未上市(?:亦未上櫃|且未上櫃|櫃)",t):
+            direct.add(("未上市櫃",n))
+    if direct and len({market for market,_ in direct} | ({facts["上市櫃"]} if "上市櫃" in facts else set()))==1:
+        facts["上市櫃"],locations["上市櫃"] = min(direct)
+        facts.pop("推定掛牌",None)
     identities = re.findall(r"本公司(?:目前)?(?:為|係)(上市|上櫃)公司"," ".join(intro))
+    identities.extend(market for market,_ in direct)
     if "上市櫃" in facts:
         identities.append(facts["上市櫃"])
     if len(set(identities) | {m for m,_,_ in pairs})>1 or any(re.search(r"終止上市|下市(?!場)|並非上市|並非上櫃|更正為|終止上櫃|本公司.{0,8}不(?:是|屬)",t) for t in intro) or (
@@ -125,6 +139,7 @@ def report_facts(pages, year, profile):
     for key, name in (("GRI","GRI"),("SASB","SASB"),("TCFD","TCFD"),("TNFD","TNFD"),
                       ("ISSB",r"IFRS\s*S1(?:及|與|、)S2")):
         find(key,rf"(?:本(?:公司|報告書?)(?:係|為|內容|撰寫)?(?:依循|依照|採用|遵循|依據|參照)[^。]{{0,90}}|(?:撰寫|編製)依據[^。]{{0,600}}?){name}(?![A-Za-z])","報告編製依據")
+    find("GRI",r"本報告書非財務資訊內容(?:除)?依循(?:全球永續性報告協會)?\(?GRI\)?準則","報告編製依據")
     find("GRI",r"本公司之永續報告書乃?依循[^。]{0,90}GRI(?:永續性報告準則|準則| Standards)","報告編製依據")
     if facts.get("公司") and facts.get("報告年度"):
         company = re.escape(facts["公司"])
@@ -141,14 +156,34 @@ def report_facts(pages, year, profile):
         n = locations["GHG Protocol"]
         if re.search(rf"{year}(?:年度?)?排放量",pages[n-1]):
             facts["盤查年度"], locations["盤查年度"] = year,n
-    for key, prefix in (("版本比對日","報告發布日|報告發行日期|(?<!上次)(?<!預定)發行日期"),
-                        ("期間起日","報導期間自|報告期間自|本報告書之?報導期間與合併財務報表一致,為"),("盤查申報日","盤查申報日")):
-        dates = set(re.findall(rf"(?:{prefix})[:為]?(\d{{4}})年(\d{{1,2}})月(\d{{1,2}})日"," ".join(intro)))
+    if "GHG Protocol" in facts:
+        n = locations["GHG Protocol"]
+        limited = re.search(r"(範疇[一二三123])排放量的?計算方法依循GHG\s*Protocol",pages[n-1],re.I)
+        if limited:
+            facts["GHG Protocol"] = limited[1]+"計算方法，整體採用待確認"
+            if year and "盤查年度" not in facts and re.search(rf"溫室氣體排放量[^。]{{0,180}}(?<!\d){year}(?!\d)",pages[n-1]):
+                facts["排放資料年度"],locations["排放資料年度"] = year,n
+    # 發行時間、實際申報與盤查申報各自取證，不以發行月份或董事會日期補日。
+    for key, prefix in (
+        ("版本比對日",r"報告發布日|報告發行日期|(?<!上次)(?<!預定)發行日期"),
+        ("報告申報日",r"(?:永續)?報告書申報日期?"),
+        ("期間起日",r"本永續報告書為[^。]{2,32}股份有限公司揭露|報導期間自|報告期間自|本報告書之?報導期間與合併財務報表一致,為"),
+        ("盤查申報日",r"盤查申報日")):
+        dates = {}
+        for n,t in enumerate(intro,1):
+            for hit in re.finditer(rf"(?:{prefix})[:為]?(\d{{4}})年(\d{{1,2}})月(\d{{1,2}})日",t):
+                if re.search(r"預定|預計|預告|上次|前期|下期|期限",t[max(0,hit.start()-10):hit.start()]):
+                    continue
+                try:
+                    day = date(*map(int,hit.groups()))
+                except ValueError:
+                    continue
+                dates.setdefault(day,n)
         if len(dates)==1:
-            try:
-                facts[key] = date(*map(int,dates.pop())).isoformat()
-            except ValueError:
-                pass
+            day,n = next(iter(dates.items()))
+            if key=="期間起日" and year and day.year!=year:
+                continue
+            facts[key],locations[key] = day.isoformat(),n
     notes = [f"- {key}：{facts[key]}（PDF 第 {n} 頁" +
              ("，依報告資料初推，掛牌身分待外部查證" if key=="上市櫃" and facts.get("推定掛牌") else "")+"）"
              for key,n in locations.items()]
@@ -164,18 +199,36 @@ def report_facts(pages, year, profile):
 def screening(rule, facts, pages, evaluate):
     cond = rule.condition
     year = facts.get("報告年度")
-    applies, reason = evaluate(rule, facts)
+    market = cond in ("上市","上櫃")
+    filing = facts.get("報告申報日")
+    inputs = dict(facts,版本比對日=filing) if market else facts
+    applies, reason = evaluate(rule, inputs)
     kind = {"上市":"上市規章","上櫃":"上櫃規章","納管":"法定要求"}.get(cond,"自願框架／另核法定採用")
     status = {True:"初步適用", False:"不適用", None:"資訊不足，待確認"}[applies]
     if applies:
         reason = f"依文件所載{cond}條件初篩，未核實外部資格"
         if cond=="GRI" and not facts.get("版本比對日"):
             reason = "明列編製依據，報導年度已在該版生效後；確切發布日待核"
-    if cond in ("上市","上櫃") and facts.get("所在地")=="台灣" and year and facts.get("上市櫃")==cond and applies is not False and (
-            facts.get("推定掛牌") or (year and rule.effective and int(rule.effective[:4])>year)):
-        status, reason = "有條件適用", "待確認掛牌、申報時點與當期條文，不溯及套用後續修訂"
-    if cond in ("上市","上櫃") and facts.get("推定掛牌") and facts.get("上市櫃")!=cond:
-        status, reason = "資訊不足，待確認", "編製依據指向其他市場，須核實掛牌身分"
+    if market:
+        listed = facts.get("上市櫃")
+        if facts.get("推定掛牌") and listed!=cond:
+            status, reason = "資訊不足，待確認", "編製依據指向其他市場，須核實掛牌身分"
+        elif listed and listed!=cond and not facts.get("推定掛牌"):
+            status, reason = "不適用", f"依文件所載{listed}身分，不屬{cond}市場"
+        elif not facts.get("所在地") and facts.get("登記地"):
+            status, reason = "資訊不足，待確認", "登記地未確認為台灣，境外發行人須另核掛牌資格與適用條文"
+        elif listed==cond and facts.get("所在地")=="台灣" and year and applies is not False:
+            if filing and rule.effective and filing<rule.effective:
+                status, reason = "資訊不足，待確認", "申報早於此版本，缺少適期歷史版本"
+            elif not filing or facts.get("推定掛牌"):
+                status = "有條件適用"
+                reason = ("掛牌待核，" if facts.get("推定掛牌") else "") + "須核對實際申報日及適期版本，不溯及套用修訂"
+                if rule.id=="OTC-01":
+                    reason += "，另核資本額與年報專章例外"
+    if cond=="GHG Protocol" and "整體採用待確認" in facts.get(cond,"") and applies is not False:
+        data_year = facts.get("排放資料年度") or facts.get("盤查年度")
+        status = "有條件適用" if data_year and facts.get("組織邊界") else "資訊不足，待確認"
+        reason = f"{facts[cond]}，須核對盤查期間與組織邊界"
     detail = "不適用" if status=="不適用" else "證據不足"
     if status=="有條件適用" and cond in ("上市","上櫃"):
         detail = "須先核實當期市場及條文，再對照下列要求"

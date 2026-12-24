@@ -564,6 +564,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
         if re.search(r"符合.{0,30}(規範|規定|要求|準則)|依法合規|已依循.{0,15}辦理|fully compliant|已合規",reason,re.I):
             reason = "模型提出的合規主張尚未核實，不作合規結論。"
         requirement = field(row,"requirement")
+        rule = None
         if requirement:
             rule = next((r for r in rules() if r.id == requirement and src and r.url == src["url"]), None)
             if rule:
@@ -572,7 +573,11 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
             else:
                 src = None
                 reason = "查核項目與來源無法對應，適用性待確認。"
-        explanation = f"{applicability(src,year)} {reason}（{evidence(row)[0]}）"
+        if rule and rule.condition in ("上市","上櫃"):
+            result = next(line for line in screened if line.startswith(rule.id+" "))
+            explanation = result.split("｜")[2]+"｜"+rule.method
+        else:
+            explanation = f"{applicability(src,year)} {reason}（{evidence(row)[0]}）"
         comparison_details.append((explanation, src))
     if parent or progress or alerts:
         targets = [note.split("。請")[0] for note in progress
@@ -855,7 +860,16 @@ def _model_report(reply, original, registry, local, require_ids):
         if source and requirement:
             line = next((s for s in local.get("screening",[]) if s.startswith(requirement+" ")), "")
             if line:
-                warning = "本機初篩："+line.split("｜")[2]
+                decision = line.split("｜")[2]
+                warning = "本機初篩："+decision
+                if requirement.startswith(("TW-","OTC-")):
+                    if decision.startswith("不適用"):
+                        reason = "市場別不符，原比較不作為本公司義務。"
+                        other = {"TW-01":"OTC-02","OTC-02":"TW-01"}.get(requirement)
+                        if other and local["facts"].get("上市櫃") in ("上市","上櫃"):
+                            reason += f"中文版報告請參照下方 {other}，發布不等於完成申報。"
+                    elif re.search(r"已(?:按規定|依法|遵循|依此規定|完成申報)|符合.{0,20}(?:要求|規定|規範)|已合規",reason):
+                        reason = "報告發布不足以證明依法申報，請核對申報回執與適期條文。"
         if re.search(r"違法|違規|違反|不符合|未遵循|未依規定",reason):
             warning += " ⚠ 尚未證實違規。請先確認適用對象、有效版本及實際履行紀錄，不能以引文不足認定違法。"
         elif "合規主張尚未核實" in check:

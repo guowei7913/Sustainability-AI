@@ -37,6 +37,7 @@ def field(row, key):
 
 def normalize(text):
     text = unicodedata.normalize("NFKC", text).replace("\u00ad", "").replace("\u200b", "").replace("⻑","長")
+    text = re.sub(r"(?<=[A-Za-z])\x02(?=[A-Za-z])", "", text)
     text = re.sub(r"(?<=[a-zA-Z])-\s*\n\s*(?=[a-z])", "", text)
     text = re.sub(r"[\s|│]+", " ", text).strip()
     return re.sub(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])", "", text)
@@ -75,7 +76,7 @@ def summary_fields(summary):
     year = r"((?:19|20)\d{2})"
     titles = [
         r"^(?:本管理報告審查|本(?:次)?(?:報告書?|評估|分析)(?:為|係|針對|涵蓋|聚焦於|分析)\s*)?《?(.{2,90}?)"
-        r"\s*(?:發行之|於|的|之)?\s*《?\s*" + year + r"\s*(?:年度?)?\s*(?:永續(?:發展)?|ESG|企業社會責任|溫室氣體盤查)報告",
+        r"\s*(?:(?:發行|發布)之(?:第\d+[本份冊])?|於|的|之)?\s*《?\s*" + year + r"\s*(?:年度?)?\s*(?:永續(?:發展)?|ESG|企業社會責任|溫室氣體盤查)報告",
         r"^(?:This is (?:the )?)?([A-Z].{1,80}?)(?:['’]s)?\s+(?:FY\s*)?" + year +
         r"\s+(?:corporate )?(?:sustainability|ESG) report\b",
     ]
@@ -118,7 +119,7 @@ def boundary_statement(pages):
         if not re.search(r"報[告導]書?(?:期間與)?(?:範[疇圍]|邊界)|本報告書依合併報表|本報告書以[^。]{2,45}為主體(?:編製)?",page):
             continue
         for match in re.finditer(
-            r"本報告書?(?:財務數據與[^。]{2,70}合併財報數據邊界一致,環境與社會面向資訊則涵蓋|以[^。]{2,45}為主體(?:編製)?|(?:主要)?(?:涵蓋|範圍包括|範疇包括)|資訊揭露[期區]間[^。]{0,70}範疇(?:涵蓋|僅限)"
+            r"本報告書?(?:揭露資訊範疇與合併財報一致。包括|財務數據與[^。]{2,70}合併財報數據邊界一致,環境與社會面向資訊則涵蓋|以[^。]{2,45}為主體(?:編製)?|(?:主要)?(?:涵蓋|範圍包括|範疇包括)|資訊揭露[期區]間[^。]{0,70}範疇(?:涵蓋|僅限)"
             r"|依合併報表原則設定組織邊界|中以集團角度[^。]{1,60}揭露邊界)[^。]{5,450}。"
             r"(?:其餘子公司未納入[^。]{1,140}。)?(?:其中[^。]{1,180}揭露範疇。)?(?:若(?:揭露|有)範疇[^。]{1,60}。)?",page):
             statement = match[0]
@@ -159,6 +160,10 @@ def metadata(info, summary, pages, checks=()):
                     direct.setdefault(key,{})[value] = dict(value=value,page=number,quote=m[0])
         if number > 12:
             continue
+        issuer_period = re.search(r"本(?:永續)?報告書為([\u3400-\u9fffA-Za-z]{2,32}股份有限公司)揭露((?:19|20)\d\d)年1月1日至\2年12月31日",text)
+        if issuer_period:
+            for key,value in (("公司",issuer_period[1]),("年度",issuer_period[2])):
+                direct.setdefault(key,{})[value] = dict(value=value,page=number,quote=issuer_period[0])
         if not re.search(r"關於本?報告|報告期間|本報告書|公司全名:",text):
             continue
         for label, pattern in (
