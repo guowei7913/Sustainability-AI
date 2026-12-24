@@ -98,3 +98,74 @@ def test_pdf_upload_to_download(monkeypatch):
         app.run()
         assert "report" not in app.session_state and not app.get("download_button")
         generate.assert_called_once()
+
+
+def run_regulatory_entry(pdf_bytes, reply):
+    """僅攔截外部模型，讓上傳、文件驗證、分析、畫面和下載走正式入口。"""
+    import os
+    entry = Path(__file__).resolve().parents[1]/"pdf_app.py"
+    settings = {"GEMINI_API_KEY":"offline-test","GEMINI_FREE_PDF_ENABLED":"1"}
+    with patch.dict(os.environ, settings), patch.object(pipeline.genai,"Client") as client, \
+            patch.object(st,"download_button",wraps=st.download_button) as download, \
+            patch.object(pipeline,"rule_applicability",wraps=pipeline.rule_applicability) as screen:
+        generate = client.return_value.__enter__.return_value.models.generate_content
+        generate.return_value.candidates[0].finish_reason = types.FinishReason.STOP
+        generate.return_value.text = json.dumps(reply,ensure_ascii=False)
+        app = AppTest.from_file(str(entry),default_timeout=60).run()
+        app.get("file_uploader")[0].upload("test.pdf",pdf_bytes,"application/pdf").run()
+        assert app.button[0].disabled and len(app.checkbox)==1
+        app.checkbox[0].check().run()
+        assert not app.button[0].disabled and not app.error
+        app.button[0].click().run()
+        assert not app.error and not app.exception
+        generate.assert_called_once()
+        assert generate.call_args.kwargs["contents"][1].inline_data.data==pdf_bytes
+        data = app.session_state["dashboard"]
+        report = download.call_args.args[1]
+        assert report==app.session_state["report"]==pipeline.markdown(data)
+        visible = "\n".join(x.value for x in [*app.text,*app.caption,*app.subheader])
+        assert len(data["screening"])==len({c.args[0].id for c in screen.call_args_list})==37
+        for c in screen.call_args_list:
+            for key in ("公司","報告年度","上市櫃","所在地","GRI"):
+                assert c.args[1].get(key)==data["facts"].get(key)
+        for line in [*data["basic"],*data["screening"],data["summary"],*(x[0] for x in data["comparisons"])]:
+            assert line in visible and line in report
+        return data
+
+def test_reporter_linked_history_and_market_comparison():
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    company = "測試科技股份有限公司"
+    pages = [
+        f"關於本報告書本報告書為{company}（股票代號1234）發行的永續報告書，依循全球永續性報告書協會（GRI）發布之2021年版GRI準則及依循上櫃公司編製與申報永續報告書作業辦法。",
+        f"本報告書之邊界為{company}，營運區域為台灣母公司、海外子公司。",
+        "股票於櫃檯買賣中心掛牌交易（代號：1234）。",
+        "本報告書揭露2025年度（2025年1月1日至12月31日）經濟、環境及社會面向的績效資料。",
+        "依據ISO 14064-1進行盤查。",
+    ]
+    pdfmetrics.registerFont(UnicodeCIDFont("MSung-Light"))
+    pdf = BytesIO()
+    document = Canvas(pdf,pagesize=(1500,600))
+    for page in pages:
+        document.setFont("MSung-Light",11)
+        document.drawString(10,500,page)
+        document.showPage()
+    document.save()
+    reply = dict(type="永續報告書",profile={"年度":dict(value="2025",page=4,quote=pages[3])},
+                 summary="數據皆經會計師完成有限確信。",checks=[dict(id="D1",context="依循GRI 2021年版準則")],
+                 comparisons=[dict(source="S1",requirement="TW-01",page=1,reason="已發行中文版並完成申報。")])
+    data = run_regulatory_entry(pdf.getvalue(),reply)
+    facts = data["facts"]
+    assert facts["公司"]==company and facts["報告年度"]==2025
+    assert facts["推定掛牌"] and facts["上市櫃"]=="上櫃" and facts["所在地"]=="台灣"
+    assert facts["GRI"]=="報告編製依據" and "GHG Protocol" not in facts
+    assert "OTC-02" in data["comparisons"][0][0] and "並完成申報" not in pipeline.markdown(data)
+    assert "有限確信僅涵蓋" in data["summary"]
+    for history in ("股票於櫃檯買賣中心掛牌交易（代號：4321）。","本公司已終止上櫃。"):
+        other = pipeline.assessment(reply,[pages[0],pages[1],history,*pages[3:]],{})
+        assert "上市櫃" not in other["facts"]
+    tentative = pipeline.assessment(reply,["公司治理評鑑上櫃公司前5%。",*pages[1:]],{})
+    assert "GRI待核" in tentative["facts"] and "GRI" not in tentative["facts"]
+    assert "上市櫃" not in tentative["facts"]
+    assert all("資訊不足" in x for x in tentative["screening"] if x.startswith("GRI-"))

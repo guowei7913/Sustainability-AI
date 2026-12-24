@@ -280,7 +280,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
     year_match = re.match(r"^(\d{4})", profile["年度"])
     year = int(year_match[1]) if year_match else None
     index = [normalize(text) for text in original]
-    facts, notes = report_facts(index,year,profile)
+    facts, notes = report_facts(index,year,profile,checks,summary)
     basic.extend(notes)
     crosscheck, disputed_values = reconcile_highlights(index,facts.get("報告年度"))
     screened = [screening(rule,facts,index,rule_applicability) for rule in rules()]
@@ -655,6 +655,17 @@ def _current_period(text, crosscheck):
     return re.sub(r"[^。；！？\n]+",qualify_progress,text)
 
 
+def _qualify_filing(text):
+    """出版與申報是兩個事件，單份報告無法獨立證明已完成申報。"""
+    return re.sub(r"(?<!未)(?<!不)(?<!不等於)(?<!尚未)(?:並|且)?(?:已(?:依法|如期|按規定)?(?:完成)?|完成)申報(?!日期|時點|期限)",
+                  "（申報完成與否須核對回執）",text)
+
+
+def _qualify_assurance(text):
+    return re.sub(r"(?:全部|所有|全數)?(?:數據|資料|資訊)(?:均|皆|全數|全部|都)(?:已)?(?:經|由)(?:會計師|第三方)?(?:完成|進行)?有限確信",
+                  "有限確信僅涵蓋意見書列明的標的，未核實全部數據",text)
+
+
 def _model_report(reply, original, registry, local, require_ids):
     """顯示原始評級；只沿用量表加總。核對結果只影響警示及引文統計。"""
     kind = reply["type"]
@@ -720,7 +731,7 @@ def _model_report(reply, original, registry, local, require_ids):
                 if item.get("has_match"):
                     matched += part
             title = f"{code} {criterion}" if ids else criterion
-            reason = field(row,"reason")
+            reason = _qualify_assurance(field(row,"reason"))
             lines.append(f"- {title}｜AI 判讀：{status or '待確認'}｜{result}。{reason}")
             target, target_warning = targets.get(code,("",""))
             if target:
@@ -847,7 +858,7 @@ def _model_report(reply, original, registry, local, require_ids):
     comparisons = []
     checked = iter(local.get("comparisons",[]))
     for row in reply.get("comparisons") or []:
-        reason = field(row,"reason")
+        reason = _qualify_assurance(field(row,"reason"))
         if not reason:
             continue
         check,source = next(checked,("",None))
@@ -863,7 +874,13 @@ def _model_report(reply, original, registry, local, require_ids):
                 decision = line.split("｜")[2]
                 warning = "本機初篩："+decision
                 if requirement.startswith(("TW-","OTC-")):
-                    if decision.startswith("不適用"):
+                    expected = "上市" if requirement.startswith("TW-") else "上櫃"
+                    current = local["facts"].get("上市櫃")
+                    if current in ("上市","上櫃") and current!=expected and local["facts"].get("推定掛牌"):
+                        reason = f"文件指向{current}市場，掛牌待核。本條僅供市場比較，不推定為公司義務。"
+                        if requirement in ("TW-01","OTC-02"):
+                            reason += "中文版報告另見 " + ("OTC-02" if current=="上櫃" else "TW-01") + "。"
+                    elif decision.startswith("不適用"):
                         reason = "市場別不符，原比較不作為本公司義務。"
                         other = {"TW-01":"OTC-02","OTC-02":"TW-01"}.get(requirement)
                         if other and local["facts"].get("上市櫃") in ("上市","上櫃"):
@@ -876,10 +893,13 @@ def _model_report(reply, original, registry, local, require_ids):
             warning += "⚠ 合規主張尚未核實。"
         if requirement.startswith("TW-") and re.search(r"已依法|已依此規定|已遵循|完全符合",reason):
             warning += " 報告本身無法證明依法申報，仍須核對適期條文及申報回執。"
+        if requirement.startswith(("TW-","OTC-")) and "市場別不符" not in reason:
+            reason = _qualify_filing(reason)
         comparisons.append((f"AI 比較，非合規認證｜{requirement} {reason} {field_page(row,original)} {warning}",source))
         if check:
             notes.append(check)
-    summary = _current_period(field(reply,"summary"),crosscheck)
+    summary = _qualify_filing(_current_period(field(reply,"summary"),crosscheck))
+    summary = _qualify_assurance(summary)
     if not summary or summary in ("未提供摘要。","未提供摘要","無"):
         summary = "模型未提供摘要，以下摘錄逐項判讀。\n"+"\n".join(
             f"{code}：{item['reason']}" for code,item in findings.items() if item.get("reason"))

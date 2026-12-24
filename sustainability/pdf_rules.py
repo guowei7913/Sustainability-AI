@@ -3,7 +3,7 @@ import re
 from datetime import date
 
 
-def report_facts(pages, year, profile):
+def report_facts(pages, year, profile, checks=(), summary=''):
     facts, locations = {}, {}
     intro = pages[:12]
 
@@ -53,6 +53,10 @@ def report_facts(pages, year, profile):
         find("總部",rf"(?<!子公司)(?<!母公司)(?<!關係企業)總公司地址[:為]?({tw_city}[^,。;]{{0,48}}?)(?=營運涵蓋地區|公司官網|[,。;]|$)")
     if issuer and "總部" not in facts:
         find("總部",rf"(?:^|[。;]){issuer}(?:股份有限公司)?設於({tw_city}[^。;]{{0,36}})。總部(?:包含|位於|設於)")
+    if issuer:
+        find("母公司所在地",rf"本報告書之?邊界為{re.escape(facts['公司'])},營運區域為[臺台]灣母公司(?:、|,|。)","台灣")
+        if facts.get("母公司所在地") and not facts.get("所在地"):
+            facts["所在地"],locations["所在地"] = "台灣",locations["母公司所在地"]
     find("設立法域",r"本公司(?:為|係)?依(?:據)?中華民國公司法(?:組織)?設立","台灣",pages)
     if issuer:
         find("股票代碼",rf"公司簡介{re.escape(facts['公司'])}\(股票代[號碼]:(\d{{4,6}})(?!\d)",source=pages)
@@ -110,6 +114,20 @@ def report_facts(pages, year, profile):
             and not facts.get("上市櫃") and not any(re.search("轉上市|終止上櫃|下櫃|本公司.{0,6}(?:非上櫃|未上櫃|不是上櫃|上市公司)",t) for t in pages)):
         facts["上市櫃"],locations["上市櫃"] = "上櫃",locations["氣候揭露依據"]
         facts["推定掛牌"] = True
+    # 以同代號連結報導者自述和掛牌沿革，單有代號、評鑑或規章名稱均不足。
+    if issuer and facts.get("股票代碼") and not facts.get("上市櫃"):
+        code = re.escape(facts["股票代碼"])
+        find("編製市場",rf"本報告書為{re.escape(facts['公司'])}\(股票代[碼號]:?{code}(?!\d)[^。]{{0,250}}?(?<!未)(?<!不)依循(上市|上櫃)公司編製與申報永續報告書作業辦法")
+        market = facts.get("編製市場")
+        if market:
+            venues = {"上櫃":r"(?:證券)?櫃檯買賣中心","上市":r"(?:[臺台]灣)?證券交易所"}
+            records = {(key,n) for key,venue in venues.items() for n,t in enumerate(pages,1)
+                       if re.search(rf"(?:^|。|本公司)股票於{venue}掛牌交易\((?:股票)?代[號碼]:?{code}\)",t)}
+            if {key for key,_ in records}=={market} and not any(
+                    re.search(r"終止上[市櫃]|下櫃|下市(?!場)|轉上市|轉上櫃|本公司.{0,8}(?:未上市櫃|非上櫃|非上市)",t) for t in pages):
+                facts["歷史掛牌"],locations["歷史掛牌"] = min(records)
+                facts["上市櫃"],locations["上市櫃"] = market,locations["編製市場"]
+                facts["推定掛牌"] = True
     # 僅採報導者的直接掛牌陳述，不採評鑑、客戶或附錄引用。
     subject = rf"(?:本公司|{re.escape(facts['公司'])})" if issuer else "本公司"
     direct = set()
@@ -139,6 +157,7 @@ def report_facts(pages, year, profile):
     for key, name in (("GRI","GRI"),("SASB","SASB"),("TCFD","TCFD"),("TNFD","TNFD"),
                       ("ISSB",r"IFRS\s*S1(?:及|與|、)S2")):
         find(key,rf"(?:本(?:公司|報告書?)(?:係|為|內容|撰寫)?(?:依循|依照|採用|遵循|依據|參照)[^。]{{0,90}}|(?:撰寫|編製)依據[^。]{{0,600}}?){name}(?![A-Za-z])","報告編製依據")
+    find("GRI",r"本報告書為[^。]{1,120}?(?<!未)(?<!不)依循全球永續性報告書?協會(?:\([^)]{0,85}\))?發布之2021年版GRI準則","報告編製依據")
     find("GRI",r"本報告書非財務資訊內容(?:除)?依循(?:全球永續性報告協會)?\(?GRI\)?準則","報告編製依據")
     find("GRI",r"本公司之永續報告書乃?依循[^。]{0,90}GRI(?:永續性報告準則|準則| Standards)","報告編製依據")
     if facts.get("公司") and facts.get("報告年度"):
@@ -193,6 +212,13 @@ def report_facts(pages, year, profile):
         notes.append("- 營運地不代表公司登記地，法域待確認。")
     if facts.get("所在地") and not (facts.get("設立法域") or facts.get("登記地")):
         notes.append("- 所在地僅供初篩，未確認法定登記地。")
+    # AI 文字只能提供回查線索，不能當作 PDF 已核實的準則或市場資格。
+    if not facts.get("GRI") and any(re.search(r"(?<!未)(?<!不)依循GRI(?:20\d\d年版)?準則",re.sub(r"\s+","",str(row.get("context",""))))
+                                    for row in checks if row.get("id")=="D1"):
+        facts["GRI待核"] = "AI 辨識，未核實"
+        notes.append("- GRI：AI 辨識，未核實。請核對編製聲明及採用版本。")
+    if not facts.get("上市櫃") and re.search(r"公司治理評鑑[^。]{0,20}上櫃公司",summary):
+        notes.append("- 市場別：AI 提及上櫃評鑑，尚無充分掛牌證據。")
     return facts, notes
 
 
@@ -209,6 +235,8 @@ def screening(rule, facts, pages, evaluate):
         reason = f"依文件所載{cond}條件初篩，未核實外部資格"
         if cond=="GRI" and not facts.get("版本比對日"):
             reason = "明列編製依據，報導年度已在該版生效後；確切發布日待核"
+    if cond=="GRI" and facts.get("GRI待核") and not facts.get("GRI"):
+        reason = "AI 提及 GRI，尚缺可核對的編製依據"
     if market:
         listed = facts.get("上市櫃")
         if facts.get("推定掛牌") and listed!=cond:
