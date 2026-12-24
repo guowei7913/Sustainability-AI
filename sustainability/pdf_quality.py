@@ -29,6 +29,11 @@ FACETS = {
            ("確信標的與範圍",r"確信(?:標的|範圍)?(?:涵蓋|包括|限於|不包含)|assurance.{0,40}(?:selected|covers)|未(?:取得|進行|委託).{0,10}確信")),
 }
 
+# 只共用要件名稱。引文比對的正規表示式不參與評級。
+REQUIREMENTS = {code: [name for name,_ in pair] for code,pair in FACETS.items()}
+REQUIREMENT_STATES = ("充分揭露","部分揭露","明示缺失","未知","不適用")
+
+
 TASKS = {
     "D1":"列示各合併實體、納入指標與排除理由，逐一勾稽合併清單",
     "D2":"逐項連結重大衝擊、管理措施與成效指標，核對矩陣和管理表",

@@ -22,7 +22,8 @@ from .pdf_rules import report_facts, screening
 from .pdf_metrics import inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
 from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
 from .pdf_evidence import log_counts, resolve, response_schema, short_support
-from .pdf_quality import EXTERNAL_LIMIT, FACETS, missing_facets, qualify, recommendation
+from .pdf_quality import (EXTERNAL_LIMIT, FACETS, REQUIREMENTS, REQUIREMENT_STATES,
+                          missing_facets, qualify, recommendation)
 from .compliance import rules, applicability as rule_applicability
 from .pdf_checks import (CRITERIA, INVENTORY, RATES, FUTURE, applicability, check_claim, normalize,
                          conflict_state, document_warnings, field, full_support, metadata, unresolved_gap)
@@ -110,6 +111,40 @@ _LEGACY_NAMES = {
     "T1":"基準、期限及目標值", "T2":"實績、差距及處理",
     "Q1":"方法及資料來源", "Q2":"跨年口徑與確信標的及排除",
 }
+
+
+def _rate_requirements(row, page_count):
+    """兩個必要要件等權換算。未知不能視為缺失，也不能從分母移除。"""
+    names = REQUIREMENTS.get(field(row,"id"))
+    if not names:
+        return row
+    entries = row.get("requirements")
+    entries = entries if isinstance(entries,list) else []
+    levels = {"充分揭露":RATES["充分"], "部分揭露":RATES["部分"], "明示缺失":RATES["明示缺失"]}
+    values, details = [], []
+    pending = len(entries) != len(names)
+    for name in names:
+        matches = [e for e in entries if field(e,"name")==name]
+        entry = matches[0] if len(matches)==1 else {}
+        state,reason = field(entry,"state"),field(entry,"reason")
+        page = entry.get("page")
+        located = type(page) is int and 1 <= page <= page_count
+        if state not in REQUIREMENT_STATES or not reason or not located:
+            state = "未知"
+        if state=="未知":
+            pending = True
+        elif state!="不適用":
+            values.append(levels[state])
+        location = f"PDF 第 {page} 頁" if located else "頁碼待確認"
+        details.append(f"{name}｜{state}（{location}）：{reason or '要件缺漏、重複或未提供理由'}")
+    if pending:
+        status = "證據不足"
+    elif not values:
+        status = "不適用"
+    else:
+        mean = sum(values) / len(values)
+        status = next(label for label,rate in RATES.items() if rate == mean)
+    return {**row,"status":status,"requirement_details":details}
 
 
 def _canonical_checks(rows):
@@ -571,6 +606,8 @@ def _model_report(reply, original, registry, local, require_ids):
             title = f"{code} {criterion}" if ids else criterion
             reason = field(row,"reason")
             lines.append(f"- {title}｜AI 判讀：{status or '待確認'}｜{result}。{reason}")
+            details = row.get("requirement_details",[]) if ids and "requirements" in row else []
+            lines.extend("  - 揭露要件："+detail for detail in details)
             _,dispute = conflict_state(row)
             warning = item.get("conflict") or dispute
             if not local:
@@ -629,7 +666,7 @@ def _model_report(reply, original, registry, local, require_ids):
             for purpose,note,_,_ in item.get("references",[]):
                 notes.append(f"  - {purpose or '補充佐證'}：{note}")
             findings[code] = dict(item,criterion=criterion,status=status,model_status=status,points=points,
-                                  reason=reason,advice=advice,result=result,warning=warning)
+                                  reason=reason,advice=advice,result=result,warning=warning,requirement_details=details)
         categories.append(_category(category,got,assessed,cap,lines))
         covered += assessed
         earned += got
@@ -679,6 +716,8 @@ def _model_report(reply, original, registry, local, require_ids):
     confidence = (f"本機引文相符權重 {local['quotation_weight']:g}｜必要證據涵蓋 {local['sufficient_weight']:g}"
                   if local else "本機核對未完成")
     coverage = f"AI 已評 {covered:g}／{applicable:g}｜{confidence}。AI 暫評非合規認證。"
+    if any(item.get("requirement_details") for item in findings.values()):
+        coverage += " 要件充分、部分、明示缺失分別計 100%、50%、0%，適用要件等權平均。未知則該項待評。要件頁碼由 AI 提供。"
     return dict(kind=kind,version=VERSION,profile=profile,basic=basic,summary=summary,score=score,total=total,
                 applicable=applicable,covered=covered,earned=earned,matched=matched,coverage=coverage,
                 categories=categories,findings=findings,actions=actions,priorities=priorities,kpis=kpis,
@@ -704,7 +743,11 @@ def assessment(reply, original, registry, *, require_ids=False):
     if reply["type"]=="永續報告書" and isinstance(rows,list) and (
             require_ids or any(isinstance(row,dict) and "id" in row for row in rows)):
         # 在分流前只對應一次，保留原回覆以及各欄位的評級、引文和說明。
-        reply = {**reply,"checks":list(_canonical_checks(rows))}
+        checks = list(_canonical_checks(rows))
+        # 舊版回覆整批沒有 requirements，保留原判；新版缺列不可回退到整體評級。
+        if any("requirements" in row for row in checks):
+            checks = [_rate_requirements(row,len(original)) for row in checks]
+        reply = {**reply,"checks":checks}
     try:
         local = verify_assessment(reply,original,registry,require_ids=require_ids)
     except Exception:
@@ -763,7 +806,7 @@ def _prepare_prompt():
         for source_id, source in registry.items():
             if source["url"] == rule.url:
                 context[source_id].setdefault("requirements",{})[rule.id] = [rule.article,rule.method,rule.effective]
-    prompt=(ROOT/"pdf_prompt.txt").read_text("utf8")+"\n"+json.dumps({"永續子項代碼":CRITERIA,"量表":RUBRICS,"官方來源":context},ensure_ascii=False)
+    prompt=(ROOT/"pdf_prompt.txt").read_text("utf8")+"\n"+json.dumps({"永續子項代碼":CRITERIA,"必要揭露要件":REQUIREMENTS,"量表":RUBRICS,"官方來源":context},ensure_ascii=False)
     return prompt, registry
 
 

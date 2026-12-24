@@ -3,6 +3,7 @@ import logging
 import re
 import unicodedata
 
+from .pdf_quality import REQUIREMENTS, REQUIREMENT_STATES
 from .pdf_checks import CRITERIA, INVENTORY, RATES, citation, field, normalize, CONFLICT_STATES
 
 
@@ -21,7 +22,17 @@ def response_schema():
         return {"type":"object","properties":props,"required":list(props)}
 
     profile = {key:record("value") for key in ("公司","年度","邊界")}
-    checks = record("id criterion status reason basis consistency review conflict advice")
+    checks = record("id criterion reason basis consistency review conflict advice")
+    detail = {
+        "name":{"type":"string","enum":[n for names in REQUIREMENTS.values() for n in names]},
+        "state":{"type":"string","enum":list(REQUIREMENT_STATES)},
+        "reason":text, "page":{"type":["integer","null"]},
+    }
+    checks["properties"]["requirements"] = {
+        "type":"array","maxItems":2,
+        "items":{"type":"object","properties":detail,"required":list(detail)},
+    }
+    checks["required"].append("requirements")
     # 文件分類與評估在同一次請求中完成，盤查清冊沿用十個中文識別碼。
     inventory = [name for _,_,*pair in INVENTORY for name in pair]
     for key, values in (("id",list(CRITERIA)), ("criterion",list(CRITERIA.values()))):
@@ -31,7 +42,8 @@ def response_schema():
     checks["required"].append("conflict_status")
     checks["properties"]["support"] = {"type":"array","items":record("purpose"),"maxItems":4}
     checks["required"].append("support")
-    checks["properties"]["status"] = {"type":"string","enum":[*RATES,"證據不足","不適用"]}
+    checks["properties"]["status"] = {"type":"string","enum":[*RATES,"證據不足","不適用"],
+                                      "description":"僅限獨立溫室氣體盤查填寫。永續報告書省略此欄。"}
     properties = {
         "type":{"type":"string","enum":["永續報告書","溫室氣體盤查","不相關"]},
         "summary":text,
