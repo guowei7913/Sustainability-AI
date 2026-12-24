@@ -19,13 +19,14 @@ from pydantic import ValidationError
 
 from .catalog import sources
 from .pdf_rules import report_facts, screening
-from .pdf_metrics import inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
+from .pdf_metrics import category_totals, inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
 from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
 from .pdf_evidence import log_counts, resolve, response_schema, short_support
 from .pdf_quality import (EXTERNAL_LIMIT, FACETS, REQUIREMENTS, REQUIREMENT_STATES,
                           missing_facets, qualify, recommendation)
 from .compliance import rules, applicability as rule_applicability
 from .pdf_checks import (CRITERIA, INVENTORY, RATES, FUTURE, applicability, check_claim, normalize,
+                         citation as check_quote,
                          conflict_state, document_warnings, field, full_support, metadata, unresolved_gap)
 
 MODEL = "gemini-3.5-flash-lite"
@@ -113,7 +114,45 @@ _LEGACY_NAMES = {
 }
 
 
-def _rate_requirements(row, page_count):
+def _target_checks(rows):
+    """只比對模型提出的口徑，提醒讀者回查，不替代原頁查證或改動評級。"""
+    pairs = [next((row for row in rows if field(row,"id")==code),{}) for code in ("T1","T2")]
+    if not any("target" in row for row in pairs):
+        return {}
+    labels = {"metric":"指標","boundary":"邊界","unit":"單位與分母","baseline":"基期",
+              "deadline":"期限","goal":"目標","actual":"實績"}
+    targets = [row.get("target") for row in pairs]
+    different, unknown = [], []
+    for key,label in labels.items():
+        left,right = (norm(field(t,key)) for t in targets)
+        if not left or not right:
+            unknown.append(label)
+        elif left!=right:
+            different.append(label)
+    notes = []
+    if different:
+        notes.append("T1、T2 的"+"、".join(different)+"表述不同，核實前勿合併判定達標。")
+    if unknown:
+        notes.append("目標對照缺少"+"、".join(unknown)+"，請核對原始指標表。")
+    return {code:(" ".join(f"{label}：{field(t,key)}" for key,label in labels.items() if field(t,key)),
+                  "".join(notes)) for code,t in zip(("T1","T2"),targets)}
+
+
+def _review_row(row):
+    """新回覆的建議沿用既有文字欄位，舊版原文保持不變。"""
+    advice = row.get("advice")
+    if not isinstance(advice,dict):
+        return row
+    kind = field(advice,"kind")
+    if kind=="無":
+        return {**row,"advice":""}
+    labels = (("issue","問題"),("evidence","依據或待補資料"),("action","行動"),
+              ("owner","建議主責"),("measure","驗收"))
+    parts = [f"{label}：{field(advice,key) or '待確認'}" for key,label in labels]
+    return {**row,"advice":f"{kind or '待分類'}｜"+"；".join(parts)}
+
+
+def _rate_requirements(row, pages):
     """兩個必要要件等權換算。未知不能視為缺失，也不能從分母移除。"""
     names = REQUIREMENTS.get(field(row,"id"))
     if not names:
@@ -128,7 +167,7 @@ def _rate_requirements(row, page_count):
         entry = matches[0] if len(matches)==1 else {}
         state,reason = field(entry,"state"),field(entry,"reason")
         page = entry.get("page")
-        located = type(page) is int and 1 <= page <= page_count
+        located = type(page) is int and 1 <= page <= len(pages)
         if state not in REQUIREMENT_STATES or not reason or not located:
             state = "未知"
         if state=="未知":
@@ -136,6 +175,9 @@ def _rate_requirements(row, page_count):
         elif state!="不適用":
             values.append(levels[state])
         location = f"PDF 第 {page} 頁" if located else "頁碼待確認"
+        if "quote" in entry:
+            _,_,matched = check_quote(entry,pages)
+            location += "，引文文字相符" if matched else "，引文未核實"
         details.append(f"{name}｜{state}（{location}）：{reason or '要件缺漏、重複或未提供理由'}")
     if pending:
         status = "證據不足"
@@ -243,6 +285,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
         corrections.append(f"AI 擷取更正｜{key[2]} 年{''.join(key[3]+key[4]+key[5])}{key[0]}（{'、'.join(fix['sections'])}）："
                            f"{fix['wrong']} → {fix['source']}（相差 {fix['ratio']:,} 倍，PDF 第 {fix['page']} 頁）。非企業揭露缺失。")
     table_notes,table_conflicts = table_findings(original,index,facts.get("報告年度"))
+    table_notes.extend(category_totals(index,facts.get("盤查年度") or facts.get("報告年度")))
     discrepancies = inconsistencies(summary, checks, index, facts.get("報告年度"))
     for code,note in table_conflicts.items():
         discrepancies[code] = "\n".join(filter(None,[discrepancies.get(code),note]))
@@ -330,6 +373,10 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
             quote = field(row,"quote")
             support = row.get("support")
             support = support[:4] if isinstance(support,list) else []
+            if isinstance(row.get("requirements"),list):
+                for req in row["requirements"][:2]:
+                    if field(req,"name") in REQUIREMENTS.get(code,[]) and field(req,"quote"):
+                        support.append(dict(req,purpose=field(req,"name")))
             if code == "D1" and boundary and (not matched or normalize(boundary["quote"]) not in normalize(quote)):
                 support.append(dict(boundary,purpose="原始 PDF 的報告範圍與例外"))
             if with_ids:
@@ -555,7 +602,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
     if with_ids and covered:
         limits += " 暫評依具體判讀及可定位佐證計分，部分相符或未核實時仍需回查原頁。"
 
-    return dict(warnings=warnings,table_notes=table_notes, alerts=alerts, progress=progress, parent=parent,
+    return dict(arithmetic=totals,warnings=warnings,table_notes=table_notes, alerts=alerts, progress=progress, parent=parent,
                 kind=kind, version=VERSION, screening=screened, coverage=coverage, facts=facts, priorities=priorities,
                 profile=profile, basic=basic, score=score, covered=covered, earned=earned, corrections=corrections,
                 matched=matched_weight, quotation_weight=quotation_weight, sufficient_weight=sufficient_weight,
@@ -569,6 +616,7 @@ def _model_report(reply, original, registry, local, require_ids):
     kind = reply["type"]
     rows = [r for r in (reply.get("checks") or []) if isinstance(r,dict)]
     ids,with_ids,grouped,unused = _group(kind,rows,require_ids)
+    targets = _target_checks([rs[0] for rs in grouped.values() if len(rs)==1 and rs[0]]) if ids else {}
     findings, categories, actions, priorities, notes = {}, [], [], [], []
     earned = covered = matched = Decimal(0)
     applicable = Decimal(100)
@@ -606,6 +654,11 @@ def _model_report(reply, original, registry, local, require_ids):
             title = f"{code} {criterion}" if ids else criterion
             reason = field(row,"reason")
             lines.append(f"- {title}｜AI 判讀：{status or '待確認'}｜{result}。{reason}")
+            target, target_warning = targets.get(code,("",""))
+            if target:
+                lines.append("  - 目標對照："+target)
+            if field(row,"context"):
+                lines.append("  - 評估口徑："+field(row,"context"))
             details = row.get("requirement_details",[]) if ids and "requirements" in row else []
             lines.extend("  - 揭露要件："+detail for detail in details)
             _,dispute = conflict_state(row)
@@ -624,6 +677,8 @@ def _model_report(reply, original, registry, local, require_ids):
                 warning = "未獨立核實"+("："+"、".join(missing) if missing else "，請回查原頁。")
             elif not warning and with_ids and points is not None and not field(row,"review"):
                 warning = "模型未提供缺口檢視，評級理由仍待核對。"
+            if target_warning:
+                warning = " ".join(filter(None,[warning,target_warning]))
             if dispute and dispute not in warning:
                 warning += " "+dispute
             if warning:
@@ -692,8 +747,12 @@ def _model_report(reply, original, registry, local, require_ids):
             source = registry.get(field(row,"source"))
         requirement = field(row,"requirement")
         warning = "" if source and local else "⚠ 來源與條次尚待核對。"
+        if source and requirement:
+            line = next((s for s in local.get("screening",[]) if s.startswith(requirement+" ")), "")
+            if line:
+                warning = "本機初篩："+line.split("｜")[2]
         if "合規主張尚未核實" in check:
-            warning = "⚠ 合規主張尚未核實。"
+            warning += "⚠ 合規主張尚未核實。"
         comparisons.append((f"AI 比較，非合規認證｜{requirement} {reason} {field_page(row,original)} {warning}",source))
         if check:
             notes.append(check)
@@ -707,6 +766,7 @@ def _model_report(reply, original, registry, local, require_ids):
             summary += "\n\n⚠ 本機對照提醒，若與 AI 敘述不同請以原頁為準。\n"+"\n".join(alerts)
         if local["conflicts"]:
             summary += "\n⚠ 部分數據或佐證有疑義，請對照逐項警示及本機核對。"
+        notes.extend(local["arithmetic"])
         notes.extend(local["conflicts"])
         notes.extend(fact+action for fact,action in local["alerts"])
         notes.extend(local["actions"])
@@ -740,13 +800,16 @@ def assessment(reply, original, registry, *, require_ids=False):
     if reply["type"]=="不相關":
         return dict(kind="不相關",version=VERSION)
     rows = reply.get("checks")
+    if isinstance(rows,list):
+        rows = [_review_row(row) for row in rows if isinstance(row,dict)]
+        reply = {**reply,"checks":rows}
     if reply["type"]=="永續報告書" and isinstance(rows,list) and (
             require_ids or any(isinstance(row,dict) and "id" in row for row in rows)):
         # 在分流前只對應一次，保留原回覆以及各欄位的評級、引文和說明。
         checks = list(_canonical_checks(rows))
         # 舊版回覆整批沒有 requirements，保留原判；新版缺列不可回退到整體評級。
         if any("requirements" in row for row in checks):
-            checks = [_rate_requirements(row,len(original)) for row in checks]
+            checks = [_rate_requirements(row,original) for row in checks]
         reply = {**reply,"checks":checks}
     try:
         local = verify_assessment(reply,original,registry,require_ids=require_ids)

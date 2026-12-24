@@ -115,12 +115,12 @@ def boundary_statement(pages):
     candidates = {}
     for number, page in enumerate(pages, 1):
         page = normalize(page)
-        if not re.search(r"報[告導]書?(?:期間與)?(?:範[疇圍]|邊界)|本報告書依合併報表",page):
+        if not re.search(r"報[告導]書?(?:期間與)?(?:範[疇圍]|邊界)|本報告書依合併報表|本報告書以[^。]{2,45}為主體編製",page):
             continue
         for match in re.finditer(
-            r"本報告書?(?:(?:主要)?(?:涵蓋|範圍包括|範疇包括)|資訊揭露[期區]間[^。]{0,70}範疇(?:涵蓋|僅限)"
+            r"本報告書?(?:以[^。]{2,45}為主體編製|(?:主要)?(?:涵蓋|範圍包括|範疇包括)|資訊揭露[期區]間[^。]{0,70}範疇(?:涵蓋|僅限)"
             r"|依合併報表原則設定組織邊界|中以集團角度[^。]{1,60}揭露邊界)[^。]{5,450}。"
-            r"(?:其中[^。]{1,180}揭露範疇。)?(?:若揭露範疇[^。]{1,60}。)?",page):
+            r"(?:其餘子公司未納入[^。]{1,140}。)?(?:其中[^。]{1,180}揭露範疇。)?(?:若揭露範疇[^。]{1,60}。)?",page):
             statement = match[0]
             if re.search(r"據點|子公司|廠區|營運實體",statement):
                 candidates.setdefault(normalize(statement), (number,statement))
@@ -162,10 +162,10 @@ def metadata(info, summary, pages, checks=()):
         if not re.search(r"關於本?報告|報告期間|本報告書|公司全名:",text):
             continue
         for label, pattern in (
-            ("公司",r"(?:關於本報告書[:：]?|歡迎閱讀|本報告書為|公司全名:)([\u3400-\u9fffA-Za-z]{2,32}股份有限公司)(?=\(|股票代碼)"),
+            ("公司",r"(?:關於本報告書[:：]?(?:歡迎閱讀)?|歡迎閱讀|本報告書為|公司全名:)([\u3400-\u9fffA-Za-z]{2,32}股份有限公司)(?=\(|股票代碼)"),
             ("公司",r"本報告書為([A-Za-z][A-Za-z .,()&-]{2,85}(?:Limited|Inc\.|Corporation))\s*\(以下簡稱"),
             ("年度",r"(?:本報告書主要揭露|本報告書資訊揭露[期區]間為|報導期間[:為自]?)[^。;]{0,24}?((?:19|20)\d{2})年度?\("),
-            ("年度",r"(?:本報告書揭露|本報告書主要報導期間為)((?:19|20)\d{2})年\d{1,2}月\d{1,2}日至\1年\d{1,2}月\d{1,2}日"),
+            ("年度",r"(?:本報告書揭露|本報告書主要報導期間為|本報告書之?報導期間(?:與合併財務報表一致,)?為)((?:19|20)\d{2})年\d{1,2}月\d{1,2}日至\1年\d{1,2}月\d{1,2}日"),
         ):
             match = re.search(pattern,text)
             if match:
@@ -305,6 +305,12 @@ def projected(text):
 
 def check_claim(row, criterion, warnings):
     reason, quote = field(row,"reason"), field(row,"quote")
+    if criterion == "排放績效與單位":
+        scope3 = r"(?:範疇[三3]|scope\s*3)"
+        if (re.search(scope3,reason,re.I) and not re.search(scope3,quote,re.I)
+                and re.search(r"類別\s*[三四五六3-6]",quote)
+                and not re.search(r"不能|不等|不可|無法|未換算",reason)):
+            return "ISO 間接排放類別不能單獨證明完整 Scope 3，請核對活動對應、邊界及排除。"
     if criterion == "進度與差距處理" and re.search(r"碳費情境|風險情境|情境下|財務影響|scenario|projected financial",quote,re.I):
         return "情境推估或財務影響無法單獨證明當期目標進度與差距處理"
     if CORRUPT.search(quote + " " + reason):

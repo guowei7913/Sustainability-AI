@@ -273,6 +273,53 @@ def performance(original,year):
     return list(dict.fromkeys(results))
 
 
+def _half_unit(value):
+    return D("0.5") * D(1).scaleb(value.as_tuple().exponent)
+
+
+def category_totals(pages, year):
+    """同一年度、單位、欄序明確的 ISO 類別表。略過小計，破折號不補零。"""
+    if not year:
+        return []
+    notes = []
+    for n,page in enumerate(pages,1):
+        if not re.search(r"ISO[- ]?14064-1(?!\d)",page,re.I):
+            continue
+        table = re.search(rf"{year}年溫室氣體盤查數據排放源.{{0,40}}?\((公噸CO2e(?:/年)?|tCO2e)\)"
+                          rf".{{0,20}}?比例\s*\(\s*%\s*\)(.{{1,900}}?)總計\s*({NUMBER})\s+100(?:\.0+)?%",page)
+        if not table or not number(table[3]):
+            continue
+        rows = re.findall(rf"\(類別\s*([1-6])\s*\)\s*({NUMBER}|[-—])\s+({NUMBER})%",table[2])
+        if sorted(i for i,_,_ in rows)!=list("123456"):
+            continue
+        total = number(table[3])
+        values = {i:number(v) for i,v,_ in rows if v not in ("-","—")}
+        if not values:
+            continue
+        subtotal = sum(values.values())
+        delta = abs(subtotal-total)
+        tolerance = _half_unit(total)+sum(map(_half_unit,values.values()))
+        detail = "、".join(f"類別{i} {v:,f}" for i,v in values.items())
+        issues = []
+        for i,_,pct in rows:
+            if i in values and abs(values[i]*100-total*number(pct)) > (
+                    total*_half_unit(number(pct))+100*_half_unit(values[i])+number(pct)*_half_unit(total)):
+                calculated = values[i]*100/total
+                diff = abs(calculated-number(pct))
+                issues.append(f"類別{i}占比原列 {pct}%、試算 {calculated:.4f}%（差 {diff:.4f} 個百分點），"
+                              + ("差距在末位一單位內，請核對分配及捨入方式" if diff <= 2*_half_unit(number(pct))
+                                 else "請核對分母與單位"))
+        if delta:
+            issues.append(f"差額 {delta}，"+("可能為顯示精度差異" if delta<=tolerance else "需核對未列值及原表口徑"))
+        if len(values)<6:
+            issues.append("破折號未當作零排放")
+        notes.append(f"PDF 第 {n} 頁 ISO 14064-1 類別表｜{year} 年{detail}，"
+                     f"已列數值加總 {subtotal:,f}，表列 {total:,f} {table[1]}。"
+                     + ("；".join(issues)+"。" if issues else "")+"未換算為 GHG Protocol 範疇三。"
+                     + ("請碳管理單位以未捨入數值核對各列分母，逐列記錄差額原因。" if issues else ""))
+    return notes
+
+
 def verify_totals(summary, pages, year):
     """僅驗算摘要明列的同一主體數對，兩數與合計須在同頁連續出現。"""
     if not year:
@@ -290,7 +337,10 @@ def verify_totals(summary, pages, year):
                 continue
             note = (f"算術覆核｜{year} {label}範疇一、二（PDF 第 {n} 頁）：{first} + {second} = {first+second} tCO2e。"
                     "僅核對摘要所列數對與原表，非合併總量或獨立查驗。")
-            if first+second != total:
+            delta = abs(first+second-total)
+            if delta and delta <= sum(map(_half_unit,(first,second,total))):
+                note += f"差額 {delta} tCO2e 在原表列示精度可解釋範圍內，請核對未捨入值。"
+            elif delta:
                 note += f"合計與摘要 {total} 矛盾，請碳管理單位逐欄核對至差額為零。"
             else:
                 base = re.search(label+rf"範疇一及範疇二基準年為(20\d\d)年,排放量({NUMBER})\s*tCO2e",page)

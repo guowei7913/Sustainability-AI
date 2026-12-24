@@ -9,7 +9,7 @@ FACETS = {
     "D1": (("報導期間", r"(?:19|20)\d{2}|FY\d{2}"),
            ("納入實體", r"(?:涵蓋|納入|包含|範圍|邊界|covers?|includes?|boundary).{0,65}(?:公司|營運|據點|廠|總部|集團|subsidiar|sites|operations|group)")),
     "D2": (("重大影響", r"衝擊|影響|風險|impact|risk"), ("管理作法",r"管理|減緩|改善|管控|執行|監測|追蹤|mitigat|managed|monitor")),
-    "E1": (("排放類別",r"範疇[一二三123]|直接排放|scope\s*[123]|direct emissions"),
+    "E1": (("排放類別",r"範疇[一二三123]|類別[一二三四五六1-6]|直接排放|scope\s*[123]|direct emissions"),
            ("排放量與單位",r"[\d,.]+\s*(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2)|(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2e?).{0,12}\d")),
     "E2": (("執行措施",r"汰換|導入|施作|改造|安裝|累計建置|完成|改善|installed|implemented|replaced"),
            ("量化實績",r"\d[\d,.]*\s*(?:%|萬?度|公噸|公斤|噸|立方|[kmg]wh|[gt]j|tco2|m3)|PUE[^。]{0,80}(?:優化至|降至|實測|實績|為|達|was|to)\s*\d+\.\d+")),
