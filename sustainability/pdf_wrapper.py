@@ -21,7 +21,7 @@ from .catalog import sources
 from .pdf_rules import report_facts, screening
 from .pdf_metrics import NUMBER, number, reconcile_highlights, category_totals, inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
 from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
-from .pdf_evidence import log_counts, resolve, response_schema, short_support
+from .pdf_evidence import emission_baseline, log_counts, resolve, response_schema, short_support
 from .pdf_quality import (EXTERNAL_LIMIT, FACETS, REQUIREMENTS, REQUIREMENT_STATES,
                           missing_facets, qualify, recommendation)
 from .compliance import rules, applicability as rule_applicability
@@ -391,12 +391,20 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
             provided = [primary] if located and primary else []
             verified_quotes = [quote] if matched else []
             seen = {normalize(quote)} if located else set()
+            baseline_source = ""
             for item in support:
                 if not isinstance(item,dict):
                     continue
                 item, (note, valid, verified) = resolve(item, original, Counter(), index)
                 text = field(item,"quote")
                 key = normalize(text)
+                if verified and code=="T1" and field(item,"purpose")=="基準值":
+                    source = emission_baseline(text,index[item["page"]-1])
+                    if source:
+                        baseline_source = f"PDF 第 {item['page']} 頁，{source}"
+                        if source not in verified_quotes:
+                            verified_quotes.append(source)
+                            provided.append(source)
                 if key and ((key in seen and not verified) or
                             (verified and any(key in normalize(q) for q in verified_quotes))):
                     continue
@@ -499,7 +507,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
                               "AI 判讀，尚未核實" if located and any(provided) else "證據不足")
             findings[code] = dict(criterion=criterion, points=points, status=final_status, evidence_label=evidence_label, model_status=model_status, matched=matched,
                                   sufficient=sufficient, conflict_status=state, missing=missing, references=references,
-                                  verified_missing=verified_missing, has_match=bool(verified_quotes),
+                                  baseline_source=baseline_source, verified_missing=verified_missing, has_match=bool(verified_quotes),
                                   citation=citation, reason=display_reason, advice=advice, conflict=conflict, result=result)
             judgement = status or "待確認"
             if with_ids and status in RATES and points is None:
@@ -712,7 +720,15 @@ def _model_report(reply, original, registry, local, require_ids):
             if field(row,"context"):
                 lines.append("  - 評估口徑："+field(row,"context"))
             details = row.get("requirement_details",[]) if ids and "requirements" in row else []
+            for purpose,note,_,verified in item.get("references",[]):
+                if verified and purpose in ("執行紀錄（同表核對）","量化實績（同頁核對）"):
+                    name = purpose.split("（")[0]
+                    page = note.split("，",1)[0]
+                    details = [d.replace("引文未核實","AI 引文未核實，"+page+" 另有原文佐證")
+                               if d.startswith(name+"｜") else d for d in details]
             lines.extend("  - 揭露要件："+detail for detail in details)
+            if item.get("baseline_source"):
+                lines.append("  - 基準值核對："+item["baseline_source"])
             _,dispute = conflict_state(row)
             warning = item.get("conflict") or dispute
             if not local:
@@ -726,13 +742,15 @@ def _model_report(reply, original, registry, local, require_ids):
                 warning = " ".join(filter(None,[warning,*fixes]))
             missing = item.get("verified_missing",[])
             if status=="充分" and details and local:
-                if missing or not item.get("sufficient") or any("引文文字相符" not in d for d in details) or code in crosscheck:
+                if missing or not item.get("sufficient") or code in crosscheck:
                     review_full.append(code)
-                if code=="T1" and any(d.startswith("基準值｜") and re.search(r"20\d\d\s*年",d)
+                if code=="T1" and not item.get("baseline_source") and any(d.startswith("基準值｜") and re.search(r"20\d\d\s*年",d)
                                       and not re.search(r"\d\s*(?:噸|tCO|%|度|公升|公斤|GJ|元)",d) for d in details):
                     warning += " 基期年份不等同基準值，請補核相同邊界、分母與單位的人均或總量基準實績。"
                     if code not in review_full:
                         review_full.append(code)
+                if item.get("sufficient") and any("引文未核實" in d for d in details):
+                    lines.append("  - 個別引文未完全匹配，必要要件另有相符原文，詳見本機核對。")
                 if missing:
                     warning += " 滿分要件尚待原文支持："+"、".join(missing)+"。"
 
@@ -1023,10 +1041,22 @@ def _failure(exc, stage, code):
     return "INTERNAL", "分析程式發生內部錯誤，請通知管理者。"
 
 
+def check_upload_privacy(original):
+    """只檢查可抽取文字，不記錄命中值。疑似共用信箱也保守攔截。"""
+    contact = re.compile(
+        r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}"
+        r"|(?<!\d)(?:09|\+886[- ]?9)\d{2}[- ]?\d{3}[- ]?\d{3}(?!\d)"
+        r"|(?<![A-Za-z0-9])[A-Za-z][1289]\d{8}(?![A-Za-z0-9])"
+        r"|(?:聯絡人|承辦人|姓名)[:：]\s*[\u3400-\u9fff]{2,4}(?=\s|[,，。;；、]|$)")
+    if any(contact.search(page) for page in original):
+        raise ValueError("文件含疑似個人識別或聯絡資料（含共用信箱），未送至 AI 平台。請先在本機真正移除相關資料，再上傳去識別化版本。")
+
+
 def analyze_pdf(data,key, *, dashboard=None):
     if not key:
         raise ValueError("尚未設定分析服務金鑰。")
     original=pages(data)
+    check_upload_privacy(original)
     start = monotonic()
     stats = {"pages":len(original), "pdf_bytes":len(data)}
     stage = "prepare"

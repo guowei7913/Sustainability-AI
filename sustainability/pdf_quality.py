@@ -11,14 +11,14 @@ FACETS = {
     "D2": (("重大影響", r"衝擊|影響|風險|impact|risk"), ("管理作法",r"管理|減緩|改善|管控|執行|監測|追蹤|mitigat|managed|monitor")),
     "E1": (("排放類別",r"範疇[一二三123]|類別[一二三四五六1-6]|直接排放|scope\s*[123]|direct emissions"),
            ("排放量與單位",r"[\d,.]+\s*(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2)|(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2e?).{0,12}\d")),
-    "E2": (("執行措施",r"汰換|導入|施作|改造|安裝|累計建置|完成|改善|installed|implemented|replaced"),
+    "E2": (("執行措施",r"持續增加採購(?:綠電|再生能源)|更新節能(?:燈具|設備)|汰換|導入|施作|改造|安裝|累計建置|完成|改善|installed|implemented|replaced"),
            ("量化實績",r"\d[\d,.]*\s*(?:%|萬?度|公噸|公斤|噸|立方|[kmg]wh|[gt]j|tco2|m3)|PUE[^。]{0,80}(?:優化至|降至|實測|實績|為|達|was|to)\s*\d+\.\d+")),
     "S1": (("受益對象",r"保戶|客戶|員工|同仁|人員|勞工|職員|學生|學員|社區|供應商|employees|workers|students|community"),
            ("實際措施",r"舉辦|辦理|提供|參訓|受訓|開設|完成|參加|培訓|補助|訓練|推動|trained|provided|implemented")),
     "S2": (("量化結果", r"\d[\d,.]*\s*(?:%|人|小時|件|hours|employees)|(?:比率|頻率|rate)\s*[\d.]+"),
            ("比較依據",r"較|去年|相較|同期|增加|升至|降至|降低|減少|比較|20\d\d.{1,40}20\d\d|compared|versus|increase|decrease")),
     "G1": (("監督主體",r"董事|委員會|執行長|board|committee"),("具體職責",r"審議|監督|核准|負責|督導|職責|oversight|oversee|approv")),
-    "G2": (("執行紀錄",r"次|件|完成|紀錄|執行|召開|20\d\d年內部稽核|meetings?|record|completed"),("後續追蹤",r"追蹤|改善|複查|矯正|結案|follow.up|remediat|corrective")),
+    "G2": (("執行紀錄",r"\d+(?:次|件)|完成|會議紀錄|留存紀錄|已執行|召開|20\d\d年內部稽核|meetings?|record|completed"),("後續追蹤",r"(?:每半年|每季|定期|每年)[^。;]{0,18}向董事會報告[^。;]{0,20}(?:執行情形|達成狀況|執行成果)|成果報告須經[^。;]{1,24}委員會審議後,向上提報至董事會|追蹤|改善|複查|矯正|結案|follow.up|remediat|corrective")),
     "T1": (("基準值",r"(?:基準|基期|baseline|base year).{0,35}\d|20\d\d年為\s*\d"),
            ("期限與目標",r"20\d{2}.{0,35}(?:%|淨零|目標|降至|減量|net zero|target)|(?:目標|target).{0,35}20\d\d")),
     "T2": (("當期進度",r"達成率|實績|已完成|未達|達標|達成情形|progress|achieved|missed"),
@@ -54,6 +54,10 @@ def missing_facets(code, quotes, reason):
     texts = [normalize(q) for q in quotes if q]
     if code in ("E2","S2"):
         texts = [q for q in texts if not projected(q)]
+    if code=="E2":
+        texts = [q for q in texts if not re.search(r"尚未|未曾|未能|尚無|未執行|未更新|未採購|擬於|計畫於|規劃|預定",q)]
+    if code=="G2":
+        texts = [q for q in texts if not re.search(r"尚未|未向董事會|未提報|未經|預計|尚無|未召開",q)]
     missing = [label for label, pattern in FACETS.get(code,())
                if not any(re.search(pattern,q,re.I) for q in texts)]
     if code == "E1":

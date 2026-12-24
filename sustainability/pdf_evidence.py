@@ -247,6 +247,16 @@ def _resolve(row, pages, stats):
     return dict(row,quote=quote), (detail,usable,False)
 
 
+def emission_baseline(quote, page):
+    """以已匹配的基準年及排放量找回同頁單位，不把目標降幅當基準值。"""
+    q = normalize(quote)
+    m = re.search(r"(20\d\d)年(?:基準年|基期|範疇[一二三、及123]+合計)排放量([\d,]+(?:\.\d+)?)(?=為基準|(?:公?噸|t)CO2e)",q,re.I)
+    if not m or q not in page:
+        return ""
+    match = re.search(rf"{m[1]}年(?:基準年|基期|範疇[一二三、及123]+合計)排放量{re.escape(m[2])}(?:公?噸|t)CO2e",page,re.I)
+    return match[0] if match else ""
+
+
 def short_support(code, row, index, year=None):
     """從模型引用的附近頁面取回獨立片段；不跨欄合成一句話。"""
     patterns = {
@@ -258,7 +268,8 @@ def short_support(code, row, index, year=None):
     }
     found = []
     items = row.get("support")
-    for item in [row]+(items[:4] if isinstance(items,list) else []):
+    requirements = row.get("requirements") if code in ("E2","G2") else None
+    for item in [row]+(items[:4] if isinstance(items,list) else [])+(requirements[:2] if isinstance(requirements,list) else []):
         if not isinstance(item,dict):
             continue
         quote = normalize(field(item,"quote"))
@@ -278,6 +289,22 @@ def short_support(code, row, index, year=None):
                 fragment = fragment.strip()
                 if len(fragment)>=10 and not any(fragment in old["quote"] for old in found):
                     found.append(dict(page=n,quote=fragment,purpose=purpose))
+            if code=="E2" and year and "使用綠電" in quote:
+                # 摘述可能多一個「共」。只回填同一年度、同電量與同占比的原句。
+                values = re.search(r"([\d,.]+萬度),再生能源使用占用電總量([\d.]+%)",quote)
+                if values and f"{year}年" in quote:
+                    fragment = re.search(rf"{year}年合計使用綠電\([^。]{{1,24}}\){re.escape(values[0])}(?!\d)",text)
+                    if fragment:
+                        add(fragment[0],"量化實績（同頁核對）")
+            if code=="G2" and year:
+                # 同表頭、同一委員會首列，次數與出席率須同時吻合。
+                claim = re.fullmatch(r"([\u3400-\u9fff]{2,20}委員會)召開(?:次數)?(\d+)次?,?平均出席率(\d{1,3}(?:\.\d+)?)%[。.]?",quote)
+                if claim and 0<=float(claim[3])<=100:
+                    pattern = (rf"{year}年運作情形召開次數平均出席率\(%\){claim[1]}"
+                               rf"(?:(?!委員會|。).){{1,180}}?(?<![\d.]){claim[2]} {re.escape(claim[3])}(?![\d.])")
+                    cells = list(re.finditer(pattern,text))
+                    if len(cells)==1:
+                        add(cells[0][0],"執行紀錄（同表核對）")
             if quote in text:
                 continue
             for fragment in re.split(r"\.{3,}|…+|[;。]",quote):

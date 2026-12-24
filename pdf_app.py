@@ -6,7 +6,7 @@ from time import monotonic
 
 import streamlit as st
 
-from sustainability.pdf_wrapper import VERSION, analyze_pdf, pages
+from sustainability.pdf_wrapper import VERSION, analyze_pdf, check_upload_privacy, pages
 from sustainability.provider import reserve_call
 from sustainability.pdf_dashboard import show_dashboard
 
@@ -34,6 +34,7 @@ if st.session_state.get("analysis_version") != VERSION:
     st.session_state.pop("dashboard",None)
     st.session_state.analysis_version = VERSION
 st.write("上傳公開永續報告或溫室氣體盤查 PDF，查看揭露品質分數、原文證據與改善建議。此入口僅支援 PDF。")
+st.caption("選檔即上傳本站檢查。公開文件也可能含個資，請先移除姓名、照片、簽名、聯絡方式及敏感或機密資料。")
 upload=st.file_uploader("選擇 PDF（最多 50 MB，即 50,000,000 位元組、500 頁）",type=["pdf"],max_upload_size=50)
 key=setting("GEMINI_API_KEY")
 enabled=setting("GEMINI_FREE_PDF_ENABLED")=="1" and bool(key)
@@ -48,7 +49,7 @@ if validated_id != digest:
     if upload:
         try:
             with capacity():
-                pages(upload.getvalue())
+                check_upload_privacy(pages(upload.getvalue()) or ())
         except ValueError as exc:
             pdf_error = str(exc)
     # 驗證完成後才一併保存文件識別碼與結果，避免重新執行時沿用中斷狀態。
@@ -56,12 +57,13 @@ if validated_id != digest:
 valid_pdf = bool(digest) and not pdf_error
 if pdf_error:
     st.error(pdf_error)
-st.write("開始分析後，完整 PDF 會送至 AI 平台中分析。免費服務可能使用輸入與回覆改善產品。")
+st.write("開始分析後，完整 PDF 會送至 AI 平台中分析。免費服務可能使用輸入與回覆改善產品，並由人工審閱。")
 with st.expander("隱私與資料處理聲明", expanded=False):
     st.write("使用資格：須年滿 18 歲，目前在台灣以專業用途進行教育活動，並有權將完整文件傳送給第三方 AI 分析服務。免費服務可能保留輸入與回覆，並由人工審閱。")
+    st.write("限台灣成年專業使用者，禁止消費用途。本站僅篩查部分文字格式，無法保證辨識姓名、圖像、附件或中繼資料，不會自動遮蔽。請自行確認已完整去識別化，僅加黑框仍可能保留底層文字。")
     st.write("超過 24 MiB 的 PDF 會先分段上傳至第三方暫存。分析完成或失敗時，本站會嘗試刪除已取得識別碼的檔案。若中斷或刪除失敗，服務商會在上傳 48 小時後自動刪除暫存檔。此期限不適用於免費服務另行保留的輸入與回覆。")
     st.markdown("[第三方服務提供者與隱私政策](https://policies.google.com/privacy?hl=zh-TW) · [免費服務條款與資料用途](https://ai.google.dev/gemini-api/terms)")
-consent=st.checkbox("本人符合使用資格，以教育用途使用，此份文件為可公開且不含個資或機密的 PDF，並同意上述隱私聲明處理。",key="pdf_consent_"+digest)
+consent=st.checkbox("本人年滿 18 歲、位於台灣，基於專業教育用途使用，已確認整份 PDF 可公開且不含個資、敏感或機密資訊，並有權且同意依上述聲明傳送完整文件。",key="pdf_consent_"+digest)
 if st.button("開始分析",type="primary",disabled=not (enabled and valid_pdf and consent) or "report" in st.session_state):
     slot=capacity()
     if monotonic()-st.session_state.get("last",-60)<15:

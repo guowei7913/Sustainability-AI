@@ -77,6 +77,17 @@ def report_facts(pages, year, profile):
         find("上市櫃",rf"公司簡介{issuer}(?:股份有限公司)?\([臺台]灣(上市|上櫃)公司,股票代(?:碼|號):{code}\)")
     if "編製依據" not in facts:
         find("編製依據",r"本報告書?[^。]{0,25}依(?:據|循)[^。]{0,155}[臺台]灣證券交易所公告之「上市公司編製與申報永續報告書作業辦法」進行編撰","上市公司規章")
+    if issuer and "上市櫃" not in facts:
+        find("編製依據",r"本報告書依循[^。]{1,210}[臺台]灣證券交易所「上市公司編製與申報永續報告書作業辦法」規範進行揭露","上市公司規章")
+        # 掛牌沿革需連回同一報導者，並有本期編製依據，不能僅憑法規索引推定。
+        if "編製依據" in facts and not any(re.search(r"下市(?!場)|終止上市|轉上櫃|本公司.{0,8}(?:非上市|未上市|上櫃公司)",t) for t in pages):
+            for n,t in enumerate(pages,1):
+                alias = re.search(rf"公司簡介{issuer}(?:股份有限公司)?\(以下簡稱([\u3400-\u9fff]{{2,12}})\)",t)
+                if alias and alias[1] not in ("本公司","本集團") and alias[1]+"掛牌上市" in t:
+                    facts["歷史掛牌"],locations["歷史掛牌"] = "上市",n
+                    facts["上市櫃"],locations["上市櫃"] = "上市",locations["編製依據"]
+                    facts["推定掛牌"] = True
+                    break
     if pairs and "股票代碼" in facts and "上市櫃" not in facts and len({market for market,_,_ in pairs})==1:
         facts["上市櫃"], locations["上市櫃"] = min((m,n) for m,_,n in pairs)
         facts["推定掛牌"] = True
