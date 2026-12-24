@@ -47,6 +47,10 @@ def report_facts(pages, year, profile):
             facts["所在地"],locations["所在地"] = "台灣",locations["總部"]
     # 後段公司簡介只讀報導者自述與具名欄位。營運地不能代替設立地。
     find("營運地",r"(?:主要營運據點為|揭露範圍以)[臺台]灣(?:營運據點|[。;,])","台灣",pages)
+    if "營運地" not in facts:
+        find("營運地",r"營運涵蓋地區[:為]?[臺台]灣","台灣")
+    if "總部" not in facts:
+        find("總部",rf"(?<!子公司)(?<!母公司)(?<!關係企業)總公司地址[:為]?({tw_city}[^,。;]{{0,48}}?)(?=營運涵蓋地區|公司官網|[,。;]|$)")
     find("設立法域",r"本公司(?:為|係)?依(?:據)?中華民國公司法(?:組織)?設立","台灣",pages)
     if issuer:
         find("股票代碼",rf"公司簡介{re.escape(facts['公司'])}\(股票代[號碼]:(\d{{4,6}})(?!\d)",source=pages)
@@ -81,6 +85,13 @@ def report_facts(pages, year, profile):
         locations["上市櫃"] = locations["編製依據"]
         facts["推定掛牌"] = True
     find("歷史掛牌",r"經證券櫃檯買賣中心核准成為上櫃公司","上櫃",pages)
+    if issuer and facts.get("股票代碼") and "歷史掛牌" not in facts:
+        find("歷史掛牌",rf"股票上市成功[^。]{{0,35}}上市公司,股票代[碼號]:?{facts['股票代碼']}(?!\d)","上市")
+    find("申報索引",r"附錄\s*\d+:(上市|上櫃)公司編製與申報永續報告書作業辦法索引表",source=pages)
+    if (facts.get("歷史掛牌")==facts.get("申報索引")=="上市" and "上市櫃" not in facts
+            and not any(re.search(r"下市(?!場)|終止上市|本公司.{0,6}(?:上櫃公司|非上市|未上市)",t) for t in pages)):
+        facts["上市櫃"],locations["上市櫃"] = "上市",locations["申報索引"]
+        facts["推定掛牌"] = True
     find("氣候揭露依據",r"指標對照表依「(上市|上櫃)公司編製與申報永續報告書作業辦法」",source=pages)
     if (facts.get("歷史掛牌")==facts.get("氣候揭露依據")=="上櫃" and facts.get("股票代碼")
             and not facts.get("上市櫃") and not any(re.search("轉上市|終止上櫃|下櫃|本公司.{0,6}(?:非上櫃|未上櫃|不是上櫃|上市公司)",t) for t in pages)):
@@ -89,7 +100,7 @@ def report_facts(pages, year, profile):
     identities = re.findall(r"本公司(?:目前)?(?:為|係)(上市|上櫃)公司"," ".join(intro))
     if "上市櫃" in facts:
         identities.append(facts["上市櫃"])
-    if len(set(identities) | {m for m,_,_ in pairs})>1 or any(re.search(r"終止上市|下市|並非上市|並非上櫃|更正為|終止上櫃|本公司.{0,8}不(?:是|屬)",t) for t in intro) or (
+    if len(set(identities) | {m for m,_,_ in pairs})>1 or any(re.search(r"終止上市|下市(?!場)|並非上市|並非上櫃|更正為|終止上櫃|本公司.{0,8}不(?:是|屬)",t) for t in intro) or (
             "編製依據" in facts and facts.get("上市櫃") == "上櫃"):
         facts.pop("推定掛牌",None)
         facts.pop("上市櫃",None)

@@ -273,6 +273,70 @@ def performance(original,year):
     return list(dict.fromkeys(results))
 
 
+def reconcile_highlights(pages, year):
+    """對照同年度摘要與明細。保留原單位，不能推定摘要與明細的分母或邊界相同。"""
+    disputed = set()
+    if not year:
+        return {}, disputed
+    def unique(pattern):
+        hits = [(i,m) for i,t in enumerate(pages,1) for m in re.finditer(pattern,t)]
+        return hits[0] if len(hits)==1 else (None,None)
+
+    notes = {}
+    a, water = unique(rf"{year}年使用自來水\s*({NUMBER})百萬公升")
+    b, intake = unique(rf"{year}年度?總取水量為({NUMBER})噸")
+    if water and intake and number(water[1]) == number(intake[1]):
+        note = (f"用水口徑待核｜{year} 年 PDF 第 {a} 頁自來水 {water[1]} 百萬公升，"
+                f"第 {b} 頁總取水量 {intake[1]} 噸。數字相同但指標與單位不同，不能直接換算或擇一認定。")
+        _, revenue = unique(rf"{year}年度?營業收入({NUMBER})(?:佰|百)萬元")
+        intensity = re.search(rf"用水密集度方面[^。]{{0,80}}?至{year}年為({NUMBER})噸/百萬元營收",pages[b-1])
+        if revenue and intensity and number(revenue[1]):
+            ratio = number(intake[1])/number(revenue[1])
+            note += (f"若用營業收入 {revenue[1]} 百萬元試算為 {ratio:.3f} 噸／百萬元，"
+                     f"原列 {intensity[1]}。請環管與財務核對據點、水費單及營收分母。")
+        sites = re.search(r"全台(\d+)個營運據點[^。]{0,12}推動水資源管理",pages[b-1])
+        if sites:
+            note += f"推動水管理的 {sites[1]} 個據點未必等於取水統計範圍。"
+        notes["E2"] = note
+        disputed.add(("水",number(water[1])))
+    a, headline = unique(rf"{year}年排放\s*([\d,]+\.\d+(?: +\d+)?)\s*公噸\s*/?\s*CO2e")
+    pair = rf"\s*{NUMBER}\s+({NUMBER})"
+    b, row = unique(rf"項目{int(year)-1}年排放量{year}年排放量類別一{pair}類別二{pair}類別三{pair}"
+                    rf"範疇一、二、三合計\(CO2e公噸\){pair}")
+    if row:
+        amounts = [number(v) for v in row.groups()]
+        total = sum(amounts[:3])
+        delta = abs(total-amounts[-1])
+        note = (f"排放量對照｜PDF 第 {b} 頁 {year} 年類別一至三 "
+                f"{row[1]} + {row[2]} + {row[3]} = {total:,f} tCO2e，表列 {row[4]}。")
+        if delta:
+            note += ("差額在列示精度內。" if delta<=sum(map(_half_unit,amounts)) else "分項與合計差額待查。")
+        if headline:
+            value = number(headline[1].replace(" ",""))
+            if abs(total-value)>_half_unit(value)+sum(map(_half_unit,amounts[:3])):
+                disputed.add(("排放",value))
+                note += (f"第 {a} 頁列「{headline[1]}」，按連續小數解讀為 {value:,f}，"
+                         f"與分項加總相差 {abs(total-value):,f} tCO2e。超出列示精度，請核對盤查清冊、邊界和版本，摘要數字待確認。")
+        sites = re.search(rf"{year}年[^。]{{0,32}}溫室氣體排放盤查範圍涵(?:蓋)?旗下(\d+)個營運據點",pages[b-1])
+        if sites:
+            note += f"營運盤查涵蓋 {sites[1]} 個據點。"
+        n, financed = unique(rf"投融資組合溫室氣體排放量為({NUMBER})\(tCO2e\)")
+        if financed:
+            note += f"第 {n} 頁投融資組合 {financed[1]} tCO2e 另列，不直接合併。"
+        notes["E1"] = note+"表列類別不能直接推定完整 Scope 3。"
+    n, target = unique(rf"(單位人均碳排量|人均碳排放量)至{year}年(增加|減少)({NUMBER})%\s*\((20\d\d)年為基期\)"
+                       rf"[^。]{{0,225}}?\1至(20\d\d)年(減少|降低)({NUMBER})%\s*\(\4年為基期\)")
+    if target and int(target[5])>int(year):
+        notes["T2"] = (f"期中進度｜PDF 第 {n} 頁，{target[1]}以 {target[4]} 年為基期，"
+                       f"{year} 年{target[2]} {target[3]}%，{target[5]} 年目標{target[6]} {target[7]}%。"
+                       "期限未到，不能以本期表現判定最終成敗。請核對兩年排放源、人數分母與年度里程碑。")
+    n, green = unique(rf"採購(?=[^。]{{0,26}}(?:環保|節能|省電))[^。]{{0,35}}?占全年採購金額({NUMBER})%。\s*{year}年目標為({NUMBER})%")
+    if green and f"{year}年績效成果" in pages[n-1] and number(green[1])<number(green[2]):
+        notes["procurement"] = (f"當年度落差｜PDF 第 {n} 頁，{year} 年環保採購占全年採購 {green[1]}%，"
+                       f"目標 {green[2]}%，差 {number(green[2])-number(green[1])} 個百分點。請採購單位核對認證清單與年度分母。")
+    return notes, disputed
+
+
 def _half_unit(value):
     return D("0.5") * D(1).scaleb(value.as_tuple().exponent)
 

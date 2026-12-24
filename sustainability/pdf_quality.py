@@ -13,7 +13,7 @@ FACETS = {
            ("排放量與單位",r"[\d,.]+\s*(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2)|(?:公噸|公斤|噸|tonnes?|(?:kg|t|mt)\s*CO2e?).{0,12}\d")),
     "E2": (("執行措施",r"汰換|導入|施作|改造|安裝|累計建置|完成|改善|installed|implemented|replaced"),
            ("量化實績",r"\d[\d,.]*\s*(?:%|萬?度|公噸|公斤|噸|立方|[kmg]wh|[gt]j|tco2|m3)|PUE[^。]{0,80}(?:優化至|降至|實測|實績|為|達|was|to)\s*\d+\.\d+")),
-    "S1": (("受益對象",r"員工|同仁|人員|勞工|職員|學生|學員|社區|供應商|employees|workers|students|community"),
+    "S1": (("受益對象",r"保戶|客戶|員工|同仁|人員|勞工|職員|學生|學員|社區|供應商|employees|workers|students|community"),
            ("實際措施",r"舉辦|辦理|提供|參訓|受訓|開設|完成|參加|培訓|補助|訓練|推動|trained|provided|implemented")),
     "S2": (("量化結果", r"\d[\d,.]*\s*(?:%|人|小時|件|hours|employees)|(?:比率|頻率|rate)\s*[\d.]+"),
            ("比較依據",r"較|去年|相較|同期|增加|升至|降至|降低|減少|比較|20\d\d.{1,40}20\d\d|compared|versus|increase|decrease")),
@@ -64,12 +64,18 @@ def missing_facets(code, quotes, reason):
     return missing
 
 
-def recommendation(code, advice, status, confirmed, missing):
+def recommendation(code, advice, status, confirmed, missing, context=""):
     if code not in TASKS:
         return advice
     label = "已證實缺失補正" if confirmed else ("選擇性改善" if status=="充分" and not missing else "補證與核對")
     if len(advice.strip()) < 12 or not re.search(r"核對|勾稽|重算|比對|驗收|抽查|對帳|查核|列示|補列|追蹤|驗證|揭露|說明|明細|清單|每季|每年",advice):
         owner = {"D":"永續報告編製","E":"環境管理","S":"人力資源","G":"公司治理","T":"目標管理","Q":"資料管理"}[code[0]]
+        if code in ("S1","S2") and re.search(r"客戶|客服|公平待客|普惠|保戶|微型保險|金融友善|金融消費評議|評議率",context):
+            if code=="S1" and re.search("承保|保戶|保險",context):
+                return f"建議由商品管理單位按方案核對承保及受益對象，列示各方案件數、去重人數與統計期間，逐筆回溯承保紀錄。（{label}）"
+            if code=="S1":
+                return f"建議由客戶服務單位按方案核對受益對象及無障礙措施，逐項列示服務日期與使用人次。（{label}）"
+            return f"建議由客戶服務單位分列申訴與滿意度統計，各期列出件數、分母及倍率，逐項重算並核對服務台帳。（{label}）"
         advice = f"建議由{owner}職能{TASKS[code]}，記錄核對結果。"
     return f"{advice}（{label}）"
 

@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from .catalog import sources
 from .pdf_rules import report_facts, screening
-from .pdf_metrics import category_totals, inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
+from .pdf_metrics import NUMBER, number, reconcile_highlights, category_totals, inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
 from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
 from .pdf_evidence import log_counts, resolve, response_schema, short_support
 from .pdf_quality import (EXTERNAL_LIMIT, FACETS, REQUIREMENTS, REQUIREMENT_STATES,
@@ -152,7 +152,7 @@ def _review_row(row):
     return {**row,"advice":f"{kind or '待分類'}｜"+"；".join(parts)}
 
 
-def _rate_requirements(row, pages):
+def _rate_requirements(row, pages, index=None):
     """兩個必要要件等權換算。未知不能視為缺失，也不能從分母移除。"""
     names = REQUIREMENTS.get(field(row,"id"))
     if not names:
@@ -177,6 +177,10 @@ def _rate_requirements(row, pages):
         location = f"PDF 第 {page} 頁" if located else "頁碼待確認"
         if "quote" in entry:
             _,_,matched = check_quote(entry,pages)
+            if located and not matched and index and field(entry,"quote"):
+                recovered, (_, _, matched) = resolve(entry,pages,Counter(),index)
+                if matched:
+                    location = f"PDF 第 {recovered['page']} 頁，原標示 {page}"
             location += "，引文文字相符" if matched else "，引文未核實"
         details.append(f"{name}｜{state}（{location}）：{reason or '要件缺漏、重複或未提供理由'}")
     if pending:
@@ -278,6 +282,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
     index = [normalize(text) for text in original]
     facts, notes = report_facts(index,year,profile)
     basic.extend(notes)
+    crosscheck, disputed_values = reconcile_highlights(index,facts.get("報告年度"))
     screened = [screening(rule,facts,index,rule_applicability) for rule in rules()]
     summary,checks,corrected = reconcile_amounts(summary,checks,index,facts.get("報告年度"))
     corrections = []
@@ -460,7 +465,8 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
             if with_ids and status != "不適用":
                 if revised or code in table_conflicts:
                     advice = ""
-                advice = recommendation(code,advice,status,confirmed,unsupported or conflict or not sufficient)
+                advice = recommendation(code,advice,status,confirmed,unsupported or conflict or not sufficient,
+                                        field(row,"context")+reason+quote+field(row,"review"))
                 if code in table_conflicts:
                     advice = "請碳管理單位依優先發現所列兩表，逐一比對子公司別、查驗版本及加總精度。（補證與核對）"
                 elif revised and not confirmed:
@@ -602,7 +608,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
     if with_ids and covered:
         limits += " 暫評依具體判讀及可定位佐證計分，部分相符或未核實時仍需回查原頁。"
 
-    return dict(arithmetic=totals,warnings=warnings,table_notes=table_notes, alerts=alerts, progress=progress, parent=parent,
+    return dict(crosscheck=crosscheck,disputed_values=disputed_values,arithmetic=totals,warnings=warnings,table_notes=table_notes, alerts=alerts, progress=progress, parent=parent,
                 kind=kind, version=VERSION, screening=screened, coverage=coverage, facts=facts, priorities=priorities,
                 profile=profile, basic=basic, score=score, covered=covered, earned=earned, corrections=corrections,
                 matched=matched_weight, quotation_weight=quotation_weight, sufficient_weight=sufficient_weight,
@@ -611,9 +617,34 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
                 comparisons=comparison_details, extra=extra, limits=limits, kpis=kpis)
 
 
+def _current_period(text, crosscheck):
+    """保留其他當年未達事項，只修正同一指標被誤當已到期的結論。"""
+    if "超出列示精度" in crosscheck.get("E1",""):
+        text = re.sub(r"[^。；！？\n]*(?:四捨五入|精度差異)[^。；！？\n]*",
+                      lambda m: "排放摘要與分項加總的差額超出列示精度，成因待核" if re.search(
+                          r"排放|CO[₂2]e|公噸|前頁彙整",m[0]) else m[0],text)
+    if not crosscheck.get("T2"):
+        return text
+    def qualify_progress(match):
+        line = match[0]
+        if re.search(r"里程碑|階段性|不宜|不能|尚未到|當年目標|年度子目標|採購|用水|用電",line):
+            return line
+        if "人均碳排" not in line and "碳排放目標未達標" not in line:
+            return line
+        line = line.replace("碳排放目標未達標","碳排放目標期中追蹤")
+        line = re.sub(r"碳排放未達目標[:：]|當年未達｜","人均碳排期中追蹤｜",line)
+        return re.sub(r"(?:未達成?|未能達成?|未完成)(?:\s*20\d\d\s*年)?"
+                      r"(?:人均減碳\s*[\d.]+%\s*之)?(?:年度|短期|減量|減碳|預定|最終)*(?:目標進度|目標|標|趨勢|進度)",
+                      "目前屬期中進度，最終達標待核",line)
+    return re.sub(r"[^。；！？\n]+",qualify_progress,text)
+
+
 def _model_report(reply, original, registry, local, require_ids):
     """顯示原始評級；只沿用量表加總。核對結果只影響警示及引文統計。"""
     kind = reply["type"]
+    crosscheck = local.get("crosscheck",{})
+    revised_actions = set()
+    review_full = []
     rows = [r for r in (reply.get("checks") or []) if isinstance(r,dict)]
     ids,with_ids,grouped,unused = _group(kind,rows,require_ids)
     targets = _target_checks([rs[0] for rs in grouped.values() if len(rs)==1 and rs[0]]) if ids else {}
@@ -638,6 +669,27 @@ def _model_report(reply, original, registry, local, require_ids):
                 unused.extend((r,issue) for r in matches if r)
                 continue
             row = matches[0]
+            interim = False
+            if code in ("T1","T2") and crosscheck.get("T2"):
+                target_row = row.get("target")
+                metric = field(target_row,"metric") or field(row,"context")
+                due = re.search(r"20\d\d",field(target_row,"deadline"))
+                interim = ("人均碳排" in metric and not re.search("採購|用水|用電",metric)
+                           and (not due or due[0]+" 年目標" in crosscheck["T2"]))
+                if interim:
+                    row = dict(row)
+                    for key in ("reason","review","advice","consistency","basis","context"):
+                        value = field(row,key)
+                        if re.search("未達|未能達|未完成",value) and not re.search("里程碑|階段性|尚未到|不能",value):
+                            if key=="advice":
+                                revised_actions.add(criterion+"："+item.get("advice",""))
+                            row[key] = ("請環境管理單位逐年核對基期與當期排放源及人數分母，"
+                                        "每項差異均需說明是否重編，另列到期年度追蹤結果。" if key=="advice"
+                                        else "人均碳排仍在目標期內，須分開追蹤本期進度及最終達成情形。")
+            if code=="E1" and "超出列示精度" in crosscheck.get("E1",""):
+                row = dict(row)
+                for key in ("reason","review","consistency"):
+                    row[key] = _current_period(field(row,key),crosscheck)
             status = field(row,"status")
             points = _points(status,part)
             result = "保留分數"
@@ -666,11 +718,24 @@ def _model_report(reply, original, registry, local, require_ids):
             if not local:
                 warning = "本機核對未完成。"+dispute
             fixes = [msg for msg in local.get("corrections",[]) if code in msg]
+            if code in crosscheck and (code!="T2" or interim):
+                fixes.append(crosscheck[code])
             if code=="E1" and local.get("parent"):
                 fixes.append("原表欄位核對："+local["parent"])
             if fixes:
                 warning = " ".join(filter(None,[warning,*fixes]))
             missing = item.get("verified_missing",[])
+            if status=="充分" and details and local:
+                if missing or not item.get("sufficient") or any("引文文字相符" not in d for d in details) or code in crosscheck:
+                    review_full.append(code)
+                if code=="T1" and any(d.startswith("基準值｜") and re.search(r"20\d\d\s*年",d)
+                                      and not re.search(r"\d\s*(?:噸|tCO|%|度|公升|公斤|GJ|元)",d) for d in details):
+                    warning += " 基期年份不等同基準值，請補核相同邊界、分母與單位的人均或總量基準實績。"
+                    if code not in review_full:
+                        review_full.append(code)
+                if missing:
+                    warning += " 滿分要件尚待原文支持："+"、".join(missing)+"。"
+
             if not warning and item.get("missing"):
                 warning = "目前引文未能支持："+"、".join(item["missing"])
             elif not warning and item.get("evidence_label") not in ("原文相符","不適用"):
@@ -692,6 +757,10 @@ def _model_report(reply, original, registry, local, require_ids):
                 if value:
                     lines.append(f"  - {label}：{value}")
             advice, review = field(row,"advice"), field(row,"review")
+            if not advice and code in ("S1","S2") and re.search("商品管理單位|客戶服務單位",item.get("advice","")):
+                advice = item.get("advice","")
+                if advice:
+                    lines.append("  - 本機補充建議："+advice)
             if advice:
                 actions.append(f"{title}：{advice}")
             if review.startswith(("重大風險｜","當年未達｜","揭露限制｜")) or status in ("大致充分","部分","基本揭露","明示缺失","證據不足"):
@@ -731,9 +800,22 @@ def _model_report(reply, original, registry, local, require_ids):
     profile = local.get("profile") or {k:field(raw_profile.get(k),"value") or field(raw_profile,k) or "待確認"
                                        for k in ("公司","年度","邊界")}
     basic = list(local.get("basic",[])) or [f"- {k}：{v}（AI 判讀）" for k,v in profile.items()]
-    kpis = local.get("kpis",[])
+    def disputed(label, value):
+        # 僅收起有爭議的同一數值，詳列於摘要，保留其他指標及明細表數值。
+        numeric = re.match(NUMBER,value.strip())
+        if not numeric:
+            return False
+        for metric, amount in local.get("disputed_values",()):
+            dimension = r"自來水|取水|用水|water" if metric=="水" else r"排放|CO[₂2]|emission"
+            if number(numeric[0])==amount and re.search(dimension,label+value,re.I):
+                return True
+        return False
+
+    kpis = [item for item in local.get("kpis",[]) if not disputed(item[0],item[1])]
     for metric in reply.get("kpis") or []:
         label,value = field(metric,"label"),field(metric,"value")
+        if disputed(label,value):
+            continue
         if label and value and not any((label,value)==pair[:2] for pair in kpis):
             basic.append(f"- AI 指標，未核實｜{label}：{value}（{field_page(metric,original) or '頁碼待確認'}）")
     comparisons = []
@@ -753,15 +835,17 @@ def _model_report(reply, original, registry, local, require_ids):
                 warning = "本機初篩："+line.split("｜")[2]
         if "合規主張尚未核實" in check:
             warning += "⚠ 合規主張尚未核實。"
+        if requirement.startswith("TW-") and re.search(r"已依法|已依此規定|已遵循|完全符合",reason):
+            warning += " 報告本身無法證明依法申報，仍須核對適期條文及申報回執。"
         comparisons.append((f"AI 比較，非合規認證｜{requirement} {reason} {field_page(row,original)} {warning}",source))
         if check:
             notes.append(check)
-    summary = field(reply,"summary")
+    summary = _current_period(field(reply,"summary"),crosscheck)
     if not summary or summary in ("未提供摘要。","未提供摘要","無"):
         summary = "模型未提供摘要，以下摘錄逐項判讀。\n"+"\n".join(
             f"{code}：{item['reason']}" for code,item in findings.items() if item.get("reason"))
     if local:
-        alerts = list(dict.fromkeys([*local["warnings"],*local["corrections"],*local["table_notes"],*local["progress"]]))
+        alerts = list(dict.fromkeys([*crosscheck.values(),*local["warnings"],*local["corrections"],*local["table_notes"],*local["progress"]]))
         if alerts:
             summary += "\n\n⚠ 本機對照提醒，若與 AI 敘述不同請以原頁為準。\n"+"\n".join(alerts)
         if local["conflicts"]:
@@ -769,13 +853,14 @@ def _model_report(reply, original, registry, local, require_ids):
         notes.extend(local["arithmetic"])
         notes.extend(local["conflicts"])
         notes.extend(fact+action for fact,action in local["alerts"])
-        notes.extend(local["actions"])
-
+        notes.extend(_current_period(line,crosscheck) for line in local["actions"] if line not in revised_actions)
     else:
         summary += "\n⚠ 本機核對未完成，以上內容未獨立核實。"
     confidence = (f"本機引文相符權重 {local['quotation_weight']:g}｜必要證據涵蓋 {local['sufficient_weight']:g}"
                   if local else "本機核對未完成")
     coverage = f"AI 已評 {covered:g}／{applicable:g}｜{confidence}。AI 暫評非合規認證。"
+    if review_full:
+        coverage += " 滿分但佐證仍需核對的項目："+"、".join(review_full)+"。"
     if any(item.get("requirement_details") for item in findings.values()):
         coverage += " 要件充分、部分、明示缺失分別計 100%、50%、0%，適用要件等權平均。未知則該項待評。要件頁碼由 AI 提供。"
     return dict(kind=kind,version=VERSION,profile=profile,basic=basic,summary=summary,score=score,total=total,
@@ -809,7 +894,8 @@ def assessment(reply, original, registry, *, require_ids=False):
         checks = list(_canonical_checks(rows))
         # 舊版回覆整批沒有 requirements，保留原判；新版缺列不可回退到整體評級。
         if any("requirements" in row for row in checks):
-            checks = [_rate_requirements(row,original) for row in checks]
+            index = [normalize(text) for text in original]
+            checks = [_rate_requirements(row,original,index) for row in checks]
         reply = {**reply,"checks":checks}
     try:
         local = verify_assessment(reply,original,registry,require_ids=require_ids)
