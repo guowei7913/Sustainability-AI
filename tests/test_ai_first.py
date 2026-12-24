@@ -139,3 +139,50 @@ def test_exact_name_recovery_rejects_conflicts_and_duplicates():
                  [dict(row,id="排放源分類")], [dict(row,criterion="排放")]):
         output = render(dict(type="永續報告書",checks=rows),[""],{},dashboard=data,require_ids=True)
         assert not data["covered"] and "AI 原判：部分" in output and "請分列" in output
+
+
+def test_five_level_rubric_and_unscored_states():
+    from decimal import Decimal
+    from sustainability.pdf_wrapper import _prepare_prompt, response_schema
+
+    prompt,_ = _prepare_prompt()
+    statuses = response_schema()["properties"]["checks"]["items"]["properties"]["status"]["enum"]
+    # S1 權重 7.5，驗證中間級距不在逐項或逐類加總前捨入。
+    expected = {"充分":"7.5","大致充分":"5.625","部分":"3.75","基本揭露":"1.875",
+                "明示缺失":"0","證據不足":None,"不適用":None}
+    assert set(statuses) == set(expected)
+    for status,points in expected.items():
+        data,output = report(["封面"],id="S1",criterion=CRITERIA["S1"],page=None,
+                             status=status,quote="",reason="子項判讀理由",review="",basis="")
+        item = data["findings"]["S1"]
+        assert status in prompt and item["status"] == status
+        assert f"AI 判讀：{status}" in output and "子項判讀理由" in output
+        assert data["matched"] == data["sufficient_weight"] == 0
+        assert data["applicable"] == (92.5 if status=="不適用" else 100)
+        if points is None:
+            assert item["points"] is None and data["covered"] == 0
+        else:
+            assert item["points"] == data["earned"] == Decimal(points)
+            assert data["covered"] == Decimal("7.5")
+
+
+def test_mixed_ratings_use_same_weights_in_chart_and_download():
+    from decimal import Decimal
+    from sustainability.pdf_dashboard import radar_svg
+
+    rows = [dict(id=code,criterion=name,status="充分",reason="逐項測試",review="")
+            for code,name in CRITERIA.items()]
+    rows[2].update(status="部分",reason="缺少範疇二數據。")
+    rows[3].update(status="基本揭露",reason="僅概述節能政策。")
+    rows[4].update(status="大致充分",reason="缺次要細節。")
+    rows[9].update(reason="未達標，但完整揭露差距、原因及改善行動。")
+    rows[10].update(status="明示缺失",reason="明示未提供方法與來源。")
+    data = {}
+    output = render(dict(type="永續報告書",checks=rows),[""],{},dashboard=data,require_ids=True)
+    assert data["earned"] == Decimal("74.375") and data["covered"] == 100
+    assert data["findings"]["T2"]["points"] == 5
+    assert [c[1] for c in data["categories"]] == [100,37.5,87.5,100,100,50]
+    assert "87.5%" in radar_svg(data["categories"])
+    assert data["score"] == 74.4 and "AI 暫評 74.4／100" in output
+    assert "大致充分 75%" in output and "基本揭露 25%" in output
+    assert output == markdown(data) and all(row["reason"] in output for row in rows)

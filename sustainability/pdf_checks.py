@@ -4,6 +4,12 @@ import unicodedata
 from decimal import Decimal
 
 
+# 保留舊回覆的三個評級與配分。待評及不適用不等同零分。
+RATES = {
+    "充分": Decimal(1), "大致充分": Decimal("0.75"), "部分": Decimal("0.5"),
+    "基本揭露": Decimal("0.25"), "明示缺失": Decimal(0),
+}
+
 CRITERIA = {
     "D1": "報導期間與邊界", "D2": "重大影響與管理",
     "E1": "排放績效與單位", "E2": "環境措施與量化結果",

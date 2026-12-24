@@ -24,7 +24,7 @@ from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
 from .pdf_evidence import log_counts, resolve, response_schema, short_support
 from .pdf_quality import EXTERNAL_LIMIT, FACETS, missing_facets, qualify, recommendation
 from .compliance import rules, applicability as rule_applicability
-from .pdf_checks import (CRITERIA, INVENTORY, FUTURE, applicability, check_claim, normalize,
+from .pdf_checks import (CRITERIA, INVENTORY, RATES, FUTURE, applicability, check_claim, normalize,
                          conflict_state, document_warnings, field, full_support, metadata, unresolved_gap)
 
 MODEL = "gemini-3.5-flash-lite"
@@ -94,9 +94,6 @@ def pages(data):
 
 def norm(value):
     return "".join(unicodedata.normalize("NFKC",value).split())
-
-
-RATES = {"充分": Decimal(1), "部分": Decimal("0.5"), "明示缺失": Decimal(0)}
 
 
 def _points(status, weight):
@@ -357,7 +354,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
                 display_reason = parent + "（依原表欄位覆核）" + "".join(remaining)
                 if any("微小數差" in note for note in table_notes):
                     display_reason += "子公司欄有微小數差，詳見優先發現。"
-            if status in ("部分","明示缺失") and not conflict:
+            if status in RATES and status != "充分" and not conflict:
                 label = "明示缺失（原文確認）" if confirmed else "待補證"
                 gaps.append(f"{criterion}｜{label}：{display_reason}（{citation}）")
             if missing and status == "充分" and not conflict:
@@ -394,7 +391,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
             if advice and not any(a.partition("：")[2] == advice for a in actions):
                 actions.append(f"{criterion}：{advice}")
             missing_proof = status == "明示缺失" and not (confirmed if with_ids else matched)
-            if provided and (not heading or len(provided)>1) and reason and not conflict and not unsupported and not missing_proof and not (status=="部分" and unrelated):
+            if provided and (not heading or len(provided)>1) and reason and not conflict and not unsupported and not missing_proof and not (status in ("大致充分","部分","基本揭露") and unrelated):
                 if status == "不適用" and matched:
                     cap -= part
                     applicable -= part
@@ -417,7 +414,7 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
                                   verified_missing=verified_missing, has_match=bool(verified_quotes),
                                   citation=citation, reason=display_reason, advice=advice, conflict=conflict, result=result)
             judgement = status or "待確認"
-            if with_ids and status in ("充分","明示缺失","部分") and points is None:
+            if with_ids and status in RATES and points is None:
                 judgement = f"證據不足（模型原判：{status}）"
             lines.append(f"- {code if ids else ''} {criterion}｜AI 判讀：{judgement}｜{result}。{display_reason}")
             if code == "E1" and not conflict and any("微小數差" in note for note in table_notes):
@@ -605,7 +602,7 @@ def _model_report(reply, original, registry, local, require_ids):
             advice, review = field(row,"advice"), field(row,"review")
             if advice:
                 actions.append(f"{title}：{advice}")
-            if review.startswith(("重大風險｜","當年未達｜","揭露限制｜")) or status in ("部分","明示缺失","證據不足"):
+            if review.startswith(("重大風險｜","當年未達｜","揭露限制｜")) or status in ("大致充分","部分","基本揭露","明示缺失","證據不足"):
                 priorities.append(f"AI 判讀｜{title}：{review or reason} {advice}".rstrip())
             if item.get("conflict") or dispute:
                 priorities.append(f"待核實｜{title}：{warning}")
@@ -723,7 +720,8 @@ def markdown(data):
         "# Sustainability AI", "", f"分析版本 {data['version']}", "", f"## {data['kind']}｜{data['total']}", "", "## 執行摘要",
         data["summary"], "", "## 揭露品質評分（AI 暫評）",
         data["coverage"], "", f"已評權重 {data['covered']:g}／{data['applicable']:g}，其中引文與指定頁文字相符的權重為 {data['matched']:g}。",
-        "各類兩項等權。充分、部分、明示缺失分別計全分、半分、零分。證據不足保留分數，AI 判為不適用的項目排除後換算。", "",
+        "各類兩項等權。" + "、".join(f"{label} {rate:.0%}" for label,rate in RATES.items())
+        + "。證據不足保留分數，AI 判為不適用的項目排除後換算。", "",
     ]
     lines.extend("- " + detail for _,_,detail,_ in data["categories"])
     lines.extend(["", "## 報告基本資料", *data["basic"]])

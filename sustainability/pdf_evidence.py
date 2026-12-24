@@ -3,7 +3,7 @@ import logging
 import re
 import unicodedata
 
-from .pdf_checks import CRITERIA, INVENTORY, citation, field, normalize, CONFLICT_STATES
+from .pdf_checks import CRITERIA, INVENTORY, RATES, citation, field, normalize, CONFLICT_STATES
 
 
 PAGE_KEYS = ("page", "pdf_page", "pdfPage", "page_number", "pageNumber",
@@ -31,7 +31,7 @@ def response_schema():
     checks["required"].append("conflict_status")
     checks["properties"]["support"] = {"type":"array","items":record("purpose"),"maxItems":4}
     checks["required"].append("support")
-    checks["properties"]["status"] = {"type":"string","enum":["充分","部分","明示缺失","不適用","證據不足"]}
+    checks["properties"]["status"] = {"type":"string","enum":[*RATES,"證據不足","不適用"]}
     properties = {
         "type":{"type":"string","enum":["永續報告書","溫室氣體盤查","不相關"]},
         "summary":text,
