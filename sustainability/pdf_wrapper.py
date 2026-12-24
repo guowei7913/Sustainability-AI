@@ -21,7 +21,7 @@ from .catalog import sources
 from .pdf_rules import report_facts, screening
 from .pdf_metrics import NUMBER, number, reconcile_highlights, category_totals, inconsistencies, performance_alerts, performance, verify_totals, reconcile_amounts
 from .pdf_tables import ReportPages, read_rows, table_findings, parent_emissions
-from .pdf_evidence import emission_baseline, log_counts, resolve, response_schema, short_support
+from .pdf_evidence import emission_baseline, repeated_baseline, log_counts, resolve, response_schema, short_support
 from .pdf_quality import (EXTERNAL_LIMIT, FACETS, REQUIREMENTS, REQUIREMENT_STATES,
                           missing_facets, qualify, recommendation)
 from .compliance import rules, applicability as rule_applicability
@@ -399,9 +399,12 @@ def verify_assessment(reply, original, registry, *, require_ids=False):
                 text = field(item,"quote")
                 key = normalize(text)
                 if verified and code=="T1" and field(item,"purpose")=="基準值":
-                    source = emission_baseline(text,index[item["page"]-1])
+                    source_page = item["page"]
+                    source = emission_baseline(text,index[source_page-1])
+                    if not source:
+                        source_page,source = repeated_baseline(text,index) or (None,"")
                     if source:
-                        baseline_source = f"PDF 第 {item['page']} 頁，{source}"
+                        baseline_source = f"PDF 第 {source_page} 頁，{source}"
                         if source not in verified_quotes:
                             verified_quotes.append(source)
                             provided.append(source)
@@ -637,9 +640,9 @@ def _current_period(text, crosscheck):
         line = match[0]
         if re.search(r"里程碑|階段性|不宜|不能|尚未到|當年目標|年度子目標|採購|用水|用電",line):
             return line
-        if "人均碳排" not in line and "碳排放目標未達標" not in line:
+        deadlines = re.findall(r"(20\d\d)\s*年(?:度)?(?:減量|減碳)?目標",line)
+        if "人均碳排" not in line or any(y+" 年目標" not in crosscheck["T2"] for y in deadlines):
             return line
-        line = line.replace("碳排放目標未達標","碳排放目標期中追蹤")
         line = re.sub(r"碳排放未達目標[:：]|當年未達｜","人均碳排期中追蹤｜",line)
         return re.sub(r"(?:未達成?|未能達成?|未完成)(?:\s*20\d\d\s*年)?"
                       r"(?:人均減碳\s*[\d.]+%\s*之)?(?:年度|短期|減量|減碳|預定|最終)*(?:目標進度|目標|標|趨勢|進度)",
@@ -843,15 +846,19 @@ def _model_report(reply, original, registry, local, require_ids):
         if not reason:
             continue
         check,source = next(checked,("",None))
-        if not local:
-            source = registry.get(field(row,"source"))
         requirement = field(row,"requirement")
+        if not local:
+            candidate = registry.get(field(row,"source"))
+            if candidate and requirement and any(r.id==requirement and r.url==candidate["url"] for r in rules()):
+                source = candidate
         warning = "" if source and local else "⚠ 來源與條次尚待核對。"
         if source and requirement:
             line = next((s for s in local.get("screening",[]) if s.startswith(requirement+" ")), "")
             if line:
                 warning = "本機初篩："+line.split("｜")[2]
-        if "合規主張尚未核實" in check:
+        if re.search(r"違法|違規|違反|不符合|未遵循|未依規定",reason):
+            warning += " ⚠ 尚未證實違規。請先確認適用對象、有效版本及實際履行紀錄，不能以引文不足認定違法。"
+        elif "合規主張尚未核實" in check:
             warning += "⚠ 合規主張尚未核實。"
         if requirement.startswith("TW-") and re.search(r"已依法|已依此規定|已遵循|完全符合",reason):
             warning += " 報告本身無法證明依法申報，仍須核對適期條文及申報回執。"
@@ -1042,14 +1049,15 @@ def _failure(exc, stage, code):
 
 
 def check_upload_privacy(original):
-    """只檢查可抽取文字，不記錄命中值。疑似共用信箱也保守攔截。"""
-    contact = re.compile(
-        r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}"
-        r"|(?<!\d)(?:09|\+886[- ]?9)\d{2}[- ]?\d{3}[- ]?\d{3}(?!\d)"
-        r"|(?<![A-Za-z0-9])[A-Za-z][1289]\d{8}(?![A-Za-z0-9])"
-        r"|(?:聯絡人|承辦人|姓名)[:：]\s*[\u3400-\u9fff]{2,4}(?=\s|[,，。;；、]|$)")
-    if any(contact.search(page) for page in original):
-        raise ValueError("文件含疑似個人識別或聯絡資料（含共用信箱），未送至 AI 平台。請先在本機真正移除相關資料，再上傳去識別化版本。")
+    """聯絡管道本身不足以判定個資。只攔截有個人語境的欄位，不記錄命中值。"""
+    personal = re.compile(
+        r"(?:身分證|身份證|居留證)(?:統一)?(?:字號|號碼|號)?\s*[:：]?\s*[A-Za-z][1289]\d{8}(?!\d)"
+        r"|(?:個人手機|私人手機|私人行動電話)\s*[:：]?\s*(?:09|\+886[- ]?9)\d{2}[- ]?\d{3}[- ]?\d{3}(?!\d)"
+        r"|(?:私人|個人)(?:電子郵件|電子信箱|信箱|電郵|email)\s*[:：]\s*[\w.+-]{1,64}@[\w.-]{1,253}\.[a-z]{2,}"
+        r"|(?:聯絡人|承辦人|姓名)[:：][ \t]*(?![一-鿿]*(?:公司|金控|銀行|企業|中心|單位|部門|團隊|辦公室|專線|客服|信箱|小組|窗口|部|處|科|組)(?=\s|[,，。;；、]|$))"
+        r"(?!不公開|已遮蔽|未提供)[一-鿿]{2,4}(?=\s|[,，。;；、]|$)",re.I)
+    if any(personal.search(page) for page in original):
+        raise ValueError("文件含疑似個人姓名、識別碼或私人聯絡資料，未送至 AI 平台。請確認內容並改用不含個資的版本。")
 
 
 def analyze_pdf(data,key, *, dashboard=None):

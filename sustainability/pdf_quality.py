@@ -52,6 +52,9 @@ TASKS = {
 
 def missing_facets(code, quotes, reason):
     texts = [normalize(q) for q in quotes if q]
+    # 不讓下一句預估或否定敘述抹去本期實績。保留同句條件及否定語境。
+    if code in ("E2","S2","G2"):
+        texts = [part for q in texts for part in re.split(r"[。！？]|(?<=[.!?])\s+(?=[A-Z])",q) if part]
     if code in ("E2","S2"):
         texts = [q for q in texts if not projected(q)]
     if code=="E2":

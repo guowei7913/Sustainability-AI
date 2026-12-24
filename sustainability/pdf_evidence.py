@@ -247,14 +247,47 @@ def _resolve(row, pages, stats):
     return dict(row,quote=quote), (detail,usable,False)
 
 
+_BASE_UNIT = r"\s*(?:公?噸|t)CO2e(?![A-Za-z0-9]|\s*[/／])"
+_BASE_SCOPE = r"範疇[一二三、及123]+合計"
+
+
 def emission_baseline(quote, page):
-    """以已匹配的基準年及排放量找回同頁單位，不把目標降幅當基準值。"""
+    """回查相同年份與數字，拒絕其他範疇、強度或目標的單位。"""
     q = normalize(quote)
-    m = re.search(r"(20\d\d)年(?:基準年|基期|範疇[一二三、及123]+合計)排放量([\d,]+(?:\.\d+)?)(?=為基準|(?:公?噸|t)CO2e)",q,re.I)
+    m = re.search(rf"(20\d\d)年(基準年|基期|{_BASE_SCOPE})排放量([\d,]+(?:\.\d+)?)(?=為基準|{_BASE_UNIT})",q,re.I)
     if not m or q not in page:
         return ""
-    match = re.search(rf"{m[1]}年(?:基準年|基期|範疇[一二三、及123]+合計)排放量{re.escape(m[2])}(?:公?噸|t)CO2e",page,re.I)
-    return match[0] if match else ""
+    pattern = rf"{m[1]}年(?:基準年|基期|{_BASE_SCOPE})排放量{re.escape(m[3])}{_BASE_UNIT}"
+    matches = set()
+    for hit in re.finditer(pattern,page,re.I):
+        context = re.split(r"[。;:\n]",page[max(0,hit.start()-40):hit.start()])[-1]+hit[0]
+        scopes = re.findall(r"範疇[一二三、及123]+",context)
+        if any(scope not in re.findall(r"範疇[一二三、及123]+",q) for scope in scopes) or re.search("人均|密集度|強度|預估|目標排放|子公司|母公司|海外|國內|據點",context):
+            continue
+        matches.add(hit[0])
+    return next(iter(matches)) if len(matches)==1 else ""
+
+
+def repeated_baseline(quote, index):
+    """跨頁時要求原句的基期、範疇、數字與基準用途一起重現，禁止只按數字拼接。"""
+    q = normalize(quote)
+    if not re.fullmatch(rf"以20\d\d年{_BASE_SCOPE}排放量[\d,]+(?:\.\d+)?為基準",q):
+        return None
+    stem = q.removesuffix("為基準")
+    pattern = re.compile(re.escape(stem)+_BASE_UNIT+"為基準",re.I)
+    hits = []
+    for n,page in enumerate(index,1):
+        if stem not in page:
+            continue
+        for sentence in re.split(r"[。;]",page):
+            if stem not in sentence:
+                continue
+            if not sentence.startswith(stem):
+                return None
+            match = pattern.match(sentence)
+            if match:
+                hits.append((n,match[0]))
+    return hits[0] if len(hits)==1 else None
 
 
 def short_support(code, row, index, year=None):
